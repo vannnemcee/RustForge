@@ -1,57 +1,29 @@
-# RustForge Engine — Core Systems
+# RustForge Engine — Core Engine Systems (`v1.0.0`)
 
-> **Status:** Milestones 1–6 Implemented (`rustforge-core`, `rustforge-renderer`, `rustforge-renderer-2d`, `rustforge-renderer-3d`, `rustforge-assets` PNG/JPG, `rustforge-input`, `rustforge-scene` Hierarchy & RON/JSON Serialization); Remaining Subsystems Planned (Milestones 7–15)
-> **Last Updated:** 2026-12-25
+This document tracks the implemented status of all 22 core engine systems across the 14-crate Cargo workspace.
 
----
-
-## 1. Implemented Systems (Milestones 1–3)
-
-### 1.1 Engine Metadata, Configuration & Errors (`rustforge-core::config`, `error`)
-- `EngineInfo`: Compile-time engine name, version, OS, and CPU architecture.
-- `WorkspaceMode`: `Mode2D` and `Mode3D` editing contexts.
-- `LogLevel` & `EngineConfig`: Validated startup configuration (title, window size, default workspace, log level).
-- `CoreError` / `CoreResult`: Typed `thiserror` error definitions.
-
-### 1.2 Structured Logging (`rustforge-core::logging`)
-- Powered by `tracing` and `tracing-subscriber` (`env-filter`, `fmt`, `std`, `smallvec`), honoring `RUST_LOG` overrides and supporting idempotent initialization in tests.
-
-### 1.3 Math & Shared Primitives (`rustforge-core::types`)
-- Re-exports `glam 0.29` (`Vec2`, `Vec3`, `Vec4`, `Quat`, `Mat3`, `Mat4`, `UVec2`, `IVec2`).
-- `Transform`: Shared 2D/3D spatial transform (`translation`, `rotation`, `scale`) with `to_mat4()`, `mul_transform()`, basis vectors (`forward`, `right`, `up`), 2D helpers (`from_xy`, `from_xy_rotation`), and `YXZ` Euler degree helpers.
-- `Color`: Linear RGBA `f32` color with `from_rgba8` and `to_array`.
-- `Rect`: 2D axis-aligned rectangle for sprite UVs, tile bounds, and 2D hit tests.
-
-### 1.4 Time System (`rustforge-core::time`)
-- `Time`: Tracks variable frame `delta`, `raw_delta`, total `elapsed`, `frame_count`, exponentially smoothed `fps`, configurable `time_scale` and `max_delta_seconds` spiral-of-death clamp, plus a `60 Hz` fixed-timestep accumulator (`consume_fixed_step()`, `fixed_alpha()`).
-
-### 1.5 Resource Management (`rustforge-core::resource`)
-- `Handle<T>`: Lightweight `Copy` generational handle preventing stale-handle aliasing.
-- `ResourcePool<T>`: Generational arena for storing assets/resources with slot reuse and iteration.
-- `Resources`: Type-erased `TypeId`-keyed singleton container for global engine systems (`Time`, `InputState`, `ActionMap`, etc.).
-
-### 1.6 Input System (`rustforge-input`)
-- Backend-agnostic `KeyCode` and `MouseButton` enums decoupled from `winit`.
-- `InputState`: Per-frame `is_key_down`, `is_key_just_pressed`, `is_key_just_released`, mouse buttons, cursor position, frame `mouse_delta`, `scroll_delta`, `key_axis`, `begin_frame()`, and `clear_all()`.
-- `ActionMap` & `InputBinding`: Logical action bindings supporting multiple triggers per action and signed axis queries.
-- `rustforge-editor::input_bridge`: Maps live `winit` events into `InputState`.
-
-### 1.7 Scene, Hierarchy & Serialization (`rustforge-scene` — Milestones 3 & 6)
-- Generational `Entity` and `EntityAllocator`, blanket `Component` trait, and `unsafe`-free `World` (`spawn`, `despawn`, `query`, `query_mut`, `query_two`).
-- Parent-child hierarchy (`Parent`, `Children`, `GlobalTransform`): cycle-safe `set_parent()`, `remove_parent()`, `root_entities()`, `despawn_recursive()`, and top-down `propagate_transforms()`.
-- High-level `Scene` + `GameObjectKind` factory presets for 2D and 3D objects (`Empty`, `Sprite2D`, `Camera2D`, `Light2D`, `Cube3D`, `Sphere3D`, `Plane3D`, `Cylinder3D`, `Capsule3D`, `Camera3D`, `DirectionalLight3D`, `PointLight3D`, `SpotLight3D`).
-- Versioned `SceneDocument` (`SCENE_FORMAT_VERSION = 1`) supporting human-readable `.ron` and `.json` string & file save/load (`save_to_file`, `load_from_file`).
-
----
-
-## 2. Planned Engine Systems (Not Yet Implemented)
-
-| System | Crate(s) | Planned Milestone |
-| :--- | :--- | :--- |
-| 2D Tilemap, Sprite Animation, Rapier2D & 2D Lighting | `rustforge-physics-2d`, `rustforge-animation`, `rustforge-renderer-2d` | Milestone 7 |
-| glTF/GLB, PBR, Rapier3D & 3D Skeletal Foundation | `rustforge-physics-3d`, `rustforge-assets`, `rustforge-renderer-3d`, `rustforge-animation` | Milestone 8 |
-| Native `egui` Visual Editor & Interactions | `rustforge-editor` | Milestones 9 & 10 |
-| Full Asset Pipeline & Previews | `rustforge-assets`, `rustforge-editor` | Milestone 11 |
-| Audio System (Kira) & Animation Controls | `rustforge-audio`, `rustforge-animation` | Milestone 12 |
-| Isolated Game Runtime (Play/Pause/Stop) | `rustforge-runtime`, `rustforge-editor` | Milestone 13 |
-| Project Management & Export Pipeline | `rustforge-project`, `rustforge-runtime` | Milestones 14 & 15 |
+| # | System | Primary Crate(s) | Status | Verified Highlights |
+| :---: | :--- | :--- | :--- | :--- |
+| 1 | Entity Component System (ECS) | `rustforge-scene` | **Implemented (v1.0.0)** | Generational `Entity`, type-erased `World`, `query`, `query_two`, `Name`, `Tag`, `Active`. |
+| 2 | Scene Management | `rustforge-scene` | **Implemented (v1.0.0)** | `Scene`, `GameObjectKind` 2D/3D presets, multi-scene switching. |
+| 3 | Transform System | `rustforge-core`, `rustforge-scene` | **Implemented (v1.0.0)** | `Transform`, `Parent`/`Children`, cycle-safe reparenting, top-down `GlobalTransform`. |
+| 4 | 2D Rendering Pipeline | `rustforge-renderer-2d` | **Implemented (v1.0.0)** | `Camera2D`, `Texture2D`, `Sprite`, alpha blending, sorting layers/Z-order, `SpriteBatcher`, `sprite_2d.wgsl`. |
+| 5 | 3D Rendering Pipeline | `rustforge-renderer-3d` | **Implemented (v1.0.0)** | `Camera3D`, `Depth32Float`, back-face culling, 5 primitives, dynamic uniform offsets, `mesh_3d.wgsl`. |
+| 6 | Camera System | `rustforge-renderer-2d`, `rustforge-renderer-3d` | **Implemented (v1.0.0)** | 2D ortho + pixel-perfect; 3D perspective/ortho orbit, pan, zoom. |
+| 7 | Lighting System | `rustforge-renderer-2d`, `rustforge-renderer-3d` | **Implemented (v1.0.0)** | 2D ambient + 8 point lights; 3D Directional, Point, Spot, hemisphere env + procedural `skybox.wgsl`. |
+| 8 | Material System | `rustforge-renderer-3d` | **Implemented (v1.0.0)** | Cook-Torrance PBR (`base_color`, `roughness`, `metallic`, `albedo_texture`) + in-place `update_material`. |
+| 9 | Texture Management | `rustforge-assets`, `rustforge-renderer-2d/3d` | **Implemented (v1.0.0)** | PNG/JPG decoding, `Texture2D`, `Texture3D`, GPU handle caching keyed by `AssetId`. |
+| 10 | Asset Management | `rustforge-assets` | **Implemented (v1.0.0)** | Deterministic FNV-1a `AssetId`, `AssetRef`, `AssetMetadata`, `AssetManager` cache + `import_file`. |
+| 11 | Model Importing | `rustforge-assets` | **Implemented (v1.0.0)** | glTF / GLB (`gltf 1.4`) mesh, normal, UV, PBR material, and embedded/external texture importer. |
+| 12 | Sprite Management | `rustforge-assets`, `rustforge-renderer-2d` | **Implemented (v1.0.0)** | `SpriteSheet` UV grid slicing + `Tilemap2D` multi-layer tile editing & solid colliders. |
+| 13 | Animation System | `rustforge-animation` | **Implemented (v1.0.0)** | 2D `SpriteAnimator` clips/state/scrubbing; 3D `Skeleton`, `AnimationClip3D`, `SkeletalAnimator`. |
+| 14 | Physics System | `rustforge-physics-2d`, `rustforge-physics-3d` | **Implemented (v1.0.0)** | Rapier2D & Rapier3D (`0.22`) static/dynamic/kinematic rigid bodies, gravity, ECS `Transform` sync. |
+| 15 | Collision System | `rustforge-physics-2d`, `rustforge-physics-3d` | **Implemented (v1.0.0)** | 2D box/circle & 3D box/sphere/capsule colliders, collision events, and 2D/3D raycasting. |
+| 16 | Audio System | `rustforge-audio` | **Implemented (v1.0.0)** | Kira (`0.10.8`) CPAL audio engine, `.wav`/`.ogg`/`.mp3`/`.flac` caching, volume/mute, WAV SFX synth. |
+| 17 | Input System | `rustforge-input` | **Implemented (v1.0.0)** | Backend-agnostic `InputState` (keyboard/mouse/scroll/axis) and `ActionMap` bindings. |
+| 18 | Particle System | `rustforge-renderer-2d` | **Implemented (v1.0.0)** | `ParticleEmitter2D` continuous & burst emission with velocity, gravity, and alpha fade. |
+| 19 | Scene Serialization | `rustforge-scene` | **Implemented (v1.0.0)** | Versioned `SceneDocument` (`v1`) round-tripping through RON and JSON. |
+| 20 | Project Management | `rustforge-project` | **Implemented (v1.0.0)** | Versioned `rustforge.ron` manifest, `ProjectSettings`, `BuildSettings`, multi-scene & discovery. |
+| 21 | Game Runtime | `rustforge-runtime` | **Implemented (v1.0.0)** | Isolated `GameRuntime` Play/Pause/Resume/Stop + standalone `rustforge-player` binary. |
+| 22 | Build & Export System | `rustforge-project` | **Implemented (v1.0.0)** | `ExportPipeline` verified Windows x64 standalone packaging, structured logs, and CLI `--export`. |
+| — | Diagnostics & Profiling | `rustforge-core`, `rustforge-editor` | **Implemented (v1.0.0)** | `Time`, `ConsoleLogLayer`, 120-frame `FrameProfiler` (Avg & 1% Low FPS, Update/UI/Render breakdown). |

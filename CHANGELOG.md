@@ -7,8 +7,48 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
-### Planned
-- Milestone 15: Build and Export (standalone Windows `.exe` runtime player, asset/scene packaging pipeline, editor Build & Export dialog with logs & error reporting, and verified standalone export test).
+### Planned (Post-1.1)
+- Verified Linux standalone export target (on Linux host).
+- 3D animation state-machine blending, cascaded shadows, and post-processing extensions.
+
+---
+
+## [1.1.0] — 2026-12-25 (Unity/Godot Workflow Upgrade — Project Hub, Templates & ForgeScript)
+
+### Added
+- **New 15th Crate — `rustforge-script` (ForgeScript `.rf`):** Zero-dependency GDScript/Unity-inspired scripting language with lexer, recursive-descent AST parser, line-numbered error reporting, `export var` inspector declarations, step-limited safe VM, and game API (`self.x/y/z/rot_*/scale_*/name`, `is_key_down`, `is_key_just_pressed`, `input_axis`, `move_by`, `rotate_y`, `set_position`, `set_scale`, `play_sound`, `jump_2d`, `bounce_3d`, `log`, `warn`, `time`, math helpers).
+- **Serializable `ScriptComponent`** in `rustforge-scene` (`script_path`, `enabled`, `float_overrides` for Inspector-edited `export var` properties, persisted cleanly in RON/JSON `SceneDocument`).
+- **5 Playable Project Templates (`ProjectTemplate` in `rustforge-project`):** *2D Platformer*, *2D Top-Down RPG*, *3D PBR Sandbox*, *Empty 2D Project*, and *Empty 3D Project* — each pre-wired with scenes and editable `scripts/*.rf` behaviors, plus automatic `scripts/` bundling in `ExportPipeline`.
+- **Unity Hub / Godot Project Manager Startup Screen (`project_hub.rs`):** Full-window Project Hub shown on interactive launch and via `Project -> Project Hub & Templates...` or Toolbar `Hub` button, with Recent Projects list and Template Gallery.
+- **Godot-Style Built-In Script Editor (`script_editor.rs`):** Added `2D | 3D | Script` switcher in Toolbar, line-numbered monospace code editor, live syntax error banner, `Ctrl+S` save, `+ New Script` preset creator, quick ForgeScript API reference sidebar, and Inspector `ScriptComponent` with automatic live `export var` sliders.
+- **Full Runtime & Standalone `.exe` Script Execution:** `GameRuntime` and standalone `rustforge-player.exe` compile and execute all attached `.rf` scripts automatically during Play Mode and in exported standalone games (**97 passed, 0 failed**).
+
+---
+
+## [1.0.0] — 2026-12-25 (Milestone 16 — Optimization and Stability — Final v1.0 Release)
+
+### Added
+- Implemented lightweight 120-frame ring-buffer `FrameProfiler` (`crates/rustforge-core/src/profiler.rs`) tracking end-to-end frame time, **Update/Physics**, **Editor UI**, and **GPU Render** timings, computing Avg FPS, **1% Low FPS (p99)**, and Min/Avg/Max frame time (`ms`).
+- Added floating **Performance Profiler** window (`crates/rustforge-editor/src/ui/profiler.rs`, accessible via `Window -> Performance Profiler` and the Viewport header `Profiler` toggle) featuring a live 120-frame sparkline graph with 16.67 ms (60 FPS) budget line, subsystem breakdown bars, and live GPU/Asset/Audio/Undo resource telemetry.
+- Added GPU resource introspection helpers (`mesh_count`, `material_count`, `texture_count`) and in-place `update_material` to `Renderer3D`.
+- Added optimized `[profile.release]` (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`) to workspace `Cargo.toml` for fast, compact standalone release exports.
+- Added comprehensive cross-crate integration test suite (`crates/rustforge-editor/tests/engine_integration.rs`) validating all 14 crates end-to-end (**94 passed, 0 failed** across the workspace).
+- Bumped workspace version to **`1.0.0`** and audited all technical & root documentation.
+
+### Fixed
+- Eliminated GPU material slot leak in `WindowRunner::sync_entity_gpu` by updating existing `MeshRenderer3D` material handles in-place via `Renderer3D::update_material`.
+- Eliminated redundant 2D texture disk reloads and GPU texture leaks in `sync_entity_gpu` by reusing `gpu_textures_2d` and `AssetManager` caches.
+- Removed duplicate `"Build & Export Game..."` entry from the editor `Project` menu.
+
+---
+
+## [0.15.0-alpha] — 2026-12-25 (Milestone 15 — Build and Export)
+
+### Added
+- Implemented standalone `rustforge-player` executable (`crates/rustforge-runtime/src/bin/rustforge_player.rs`) that launches exported games directly from a bundle directory (`rustforge.ron`, `scenes/`, `assets/`) with zero `egui` editor overhead, full 2D/3D Vulkan rendering, Rapier physics, and Kira audio.
+- Implemented `ExportPipeline` (`crates/rustforge-project/src/export.rs`) with manifest/scene validation, Windows x64 standalone binary packaging, recursive scene & asset bundling, structured build logs, error reporting, and honest gating of unverified platforms.
+- Added native **Build & Export Game...** modal to `rustforge-editor` (`File` & `Project` menus) and headless `--export <PROJECT_DIR>` CLI mode.
+- Verified real Windows standalone export end-to-end (`default_project.exe` packaged 11 files / 52.58 MB and executed standalone on RTX 3050 Vulkan at `919.9 FPS`).
 
 ---
 

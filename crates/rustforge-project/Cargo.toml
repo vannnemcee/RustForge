@@ -11,6 +11,7 @@ description = "Project configuration, scene registry, and standalone game build/
 ron.workspace = true
 rustforge-core.workspace = true
 rustforge-scene.workspace = true
+rustforge-script.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

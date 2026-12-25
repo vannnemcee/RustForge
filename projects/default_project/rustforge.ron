@@ -16,7 +16,7 @@
         executable_name: "default_project",
         output_dir: "builds",
         target_platform: WindowsX64,
-        release_mode: true,
+        release_mode: false,
         include_default_assets: true,
     ),
     scenes: [

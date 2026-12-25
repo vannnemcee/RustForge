@@ -1,5 +1,7 @@
 //! Shared ECS components for hierarchy, transforms, 2D sprites, 3D meshes, cameras, and lights.
 
+use std::collections::BTreeMap;
+
 use rustforge_core::{Color, Mat4, Quat, Rect, Transform, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -327,6 +329,41 @@ impl LightComponent {
             range: 256.0,
             inner_angle_degrees: 0.0,
             outer_angle_degrees: 0.0,
+        }
+    }
+}
+
+/// Serializable ForgeScript (`.rf`) behavior component attached to any GameObject,
+/// inspired by Godot's script attachment and Unity's `MonoBehaviour` component.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptComponent {
+    /// Project-relative path to the `.rf` ForgeScript file (e.g. `"scripts/player.rf"`).
+    pub script_path: String,
+    /// Whether this script runs during Play Mode and standalone execution.
+    pub enabled: bool,
+    /// Inspector-edited numeric overrides for `export var` declarations in the script.
+    #[serde(default)]
+    pub float_overrides: BTreeMap<String, f32>,
+}
+
+impl Default for ScriptComponent {
+    fn default() -> Self {
+        Self {
+            script_path: "scripts/behavior.rf".to_owned(),
+            enabled: true,
+            float_overrides: BTreeMap::new(),
+        }
+    }
+}
+
+impl ScriptComponent {
+    /// Creates an enabled [`ScriptComponent`] pointing at `script_path`.
+    #[must_use]
+    pub fn new(script_path: impl Into<String>) -> Self {
+        Self {
+            script_path: script_path.into(),
+            enabled: true,
+            float_overrides: BTreeMap::new(),
         }
     }
 }

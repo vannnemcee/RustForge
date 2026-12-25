@@ -1,14 +1,18 @@
 //! Isolated Play / Pause / Resume / Stop game runtime session keeping editor scene
 //! state strictly separated from live gameplay physics, input, and animation mutations.
 
+use std::collections::HashMap;
+use std::path::Path;
+
 use rustforge_animation::{SkeletalAnimator, Skeleton, SpriteAnimator};
 use rustforge_core::{Quat, Transform, Vec2, Vec3, WorkspaceMode};
 use rustforge_input::{InputState, KeyCode};
 use rustforge_physics_2d::{Collider2D, CollisionEvent2D, PhysicsWorld2D, RigidBody2D};
 use rustforge_physics_3d::{Collider3D, PhysicsWorld3D, RigidBody3D};
 use rustforge_renderer_2d::Tilemap2D;
-use rustforge_scene::{Entity, Scene, SceneDocument, Tag};
-use tracing::info;
+use rustforge_scene::{Active, Entity, Name, Scene, SceneDocument, ScriptComponent, Tag};
+use rustforge_script::{EntityScriptState, ScriptCommand, ScriptHostView, ScriptInstance};
+use tracing::{error, info, warn};
 
 use crate::error::RuntimeResult;
 
@@ -93,6 +97,7 @@ pub struct GameRuntime {
     physics_3d: PhysicsWorld3D,
     slime_entity: Option<Entity>,
     ball_3d_entity: Option<Entity>,
+    scripts: HashMap<Entity, ScriptInstance>,
     elapsed_seconds: f32,
     fixed_accumulator: f32,
     total_fixed_ticks: u64,
@@ -118,6 +123,7 @@ impl GameRuntime {
             physics_3d: PhysicsWorld3D::default(),
             slime_entity: None,
             ball_3d_entity: None,
+            scripts: HashMap::new(),
             elapsed_seconds: 0.0,
             fixed_accumulator: 0.0,
             total_fixed_ticks: 0,
@@ -208,6 +214,7 @@ impl GameRuntime {
         let elapsed = self.elapsed_seconds;
 
         self.runtime_scene = None;
+        self.scripts.clear();
         self.physics_2d = PhysicsWorld2D::new(Vec2::new(0.0, -14.0), DEFAULT_PIXELS_PER_METER);
         self.physics_3d = PhysicsWorld3D::default();
         self.slime_entity = None;
@@ -339,6 +346,205 @@ impl GameRuntime {
 
         scene.update_global_transforms();
         report
+    }
+
+    /// Loads, compiles, and runs `on_start()` for every enabled [`ScriptComponent`] in the
+    /// active runtime scene, resolving script paths relative to `project_root`.
+    ///
+    /// Returns any load/compile/runtime error strings encountered (and logs them via `tracing`).
+    pub fn load_project_scripts(&mut self, project_root: &Path) -> Vec<String> {
+        self.scripts.clear();
+        let mut errors = Vec::new();
+        let Some(scene) = self.runtime_scene.as_mut() else {
+            return errors;
+        };
+
+        let entries: Vec<(Entity, String, Transform, ScriptComponent)> = scene
+            .world
+            .query::<ScriptComponent>()
+            .into_iter()
+            .filter(|(e, sc)| {
+                sc.enabled
+                    && scene
+                        .world
+                        .get_component::<Active>(*e)
+                        .is_none_or(|a| a.0)
+            })
+            .map(|(e, sc)| {
+                let name = scene
+                    .world
+                    .get_component::<Name>(e)
+                    .map_or_else(|| format!("Entity {}", e.id()), |n| n.0.clone());
+                let transform = scene
+                    .world
+                    .get_component::<Transform>(e)
+                    .copied()
+                    .unwrap_or(Transform::IDENTITY);
+                (e, name, transform, sc.clone())
+            })
+            .collect();
+
+        let empty_input = InputState::new();
+        let host = ScriptHostView {
+            input: &empty_input,
+            elapsed_seconds: self.elapsed_seconds,
+        };
+
+        for (entity, name, transform, comp) in entries {
+            let full_path = project_root.join(&comp.script_path);
+            let source = match std::fs::read_to_string(&full_path) {
+                Ok(s) => s,
+                Err(err) => {
+                    let msg = format!(
+                        "[Script '{name}'] Failed to read '{}': {err}",
+                        comp.script_path
+                    );
+                    error!("{msg}");
+                    errors.push(msg);
+                    continue;
+                }
+            };
+            let overrides: HashMap<String, f32> = comp
+                .float_overrides
+                .iter()
+                .map(|(k, &v)| (k.clone(), v))
+                .collect();
+            let mut instance = match ScriptInstance::from_source(&source, &overrides) {
+                Ok(inst) => inst,
+                Err(err) => {
+                    let msg = format!("[Script '{}' on '{name}'] {err}", comp.script_path);
+                    error!("{msg}");
+                    errors.push(msg);
+                    continue;
+                }
+            };
+
+            let mut state = EntityScriptState::from_transform(&name, transform);
+            match instance.call_on_start(&mut state, host) {
+                Ok(rep) => {
+                    if state.transform_dirty {
+                        scene.world.insert_component(entity, state.to_transform());
+                    }
+                    for cmd in rep.commands {
+                        match cmd {
+                            ScriptCommand::Log(msg) => info!("[Script:{name}] {msg}"),
+                            ScriptCommand::Warn(msg) => warn!("[Script:{name}] {msg}"),
+                            _ => {}
+                        }
+                    }
+                    self.scripts.insert(entity, instance);
+                }
+                Err(err) => {
+                    let msg = format!("[Script '{}' on_start] {err}", comp.script_path);
+                    error!("{msg}");
+                    errors.push(msg);
+                }
+            }
+        }
+
+        if !self.scripts.is_empty() {
+            scene.update_global_transforms();
+            info!(
+                active_scripts = self.scripts.len(),
+                "Compiled and started ForgeScript behaviors"
+            );
+        }
+        errors
+    }
+
+    /// Steps `on_update(dt)` for all compiled ForgeScript behaviors in the active runtime scene,
+    /// applying transform mutations, physics impulses, and console logs, and returning any host
+    /// commands (such as `PlaySound`) for the caller to dispatch.
+    pub fn step_scripts(&mut self, dt: f32, input: &InputState) -> Vec<ScriptCommand> {
+        let mut host_commands = Vec::new();
+        if self.state != RuntimeState::Running || self.scripts.is_empty() {
+            return host_commands;
+        }
+        let clamped_dt = dt.clamp(0.0, 0.1);
+        let host = ScriptHostView {
+            input,
+            elapsed_seconds: self.elapsed_seconds,
+        };
+
+        let mut pending_jump: Option<f32> = None;
+        let mut pending_bounce = false;
+        let mut updated_transforms: Vec<(Entity, Transform)> = Vec::new();
+
+        if let Some(scene) = self.runtime_scene.as_mut() {
+            let entities: Vec<Entity> = self.scripts.keys().copied().collect();
+            for entity in entities {
+                if !scene.world.is_alive(entity) {
+                    continue;
+                }
+                let is_active = scene
+                    .world
+                    .get_component::<Active>(entity)
+                    .is_none_or(|a| a.0);
+                if !is_active {
+                    continue;
+                }
+                let name = scene
+                    .world
+                    .get_component::<Name>(entity)
+                    .map_or_else(|| format!("Entity {}", entity.id()), |n| n.0.clone());
+                let transform = scene
+                    .world
+                    .get_component::<Transform>(entity)
+                    .copied()
+                    .unwrap_or(Transform::IDENTITY);
+
+                let mut state = EntityScriptState::from_transform(&name, transform);
+                if let Some(inst) = self.scripts.get_mut(&entity) {
+                    match inst.call_on_update(clamped_dt, &mut state, host) {
+                        Ok(rep) => {
+                            if state.transform_dirty {
+                                let new_t = state.to_transform();
+                                scene.world.insert_component(entity, new_t);
+                                updated_transforms.push((entity, new_t));
+                            }
+                            for cmd in rep.commands {
+                                match cmd {
+                                    ScriptCommand::Log(msg) => info!("[Script:{name}] {msg}"),
+                                    ScriptCommand::Warn(msg) => warn!("[Script:{name}] {msg}"),
+                                    ScriptCommand::Jump2D(h) => pending_jump = Some(h),
+                                    ScriptCommand::Bounce3D => pending_bounce = true,
+                                    other => host_commands.push(other),
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            error!("[Script:{name}] {err}");
+                        }
+                    }
+                }
+            }
+            if !updated_transforms.is_empty() {
+                scene.update_global_transforms();
+            }
+        }
+
+        for (entity, t) in updated_transforms {
+            if self.slime_entity == Some(entity) {
+                self.physics_2d
+                    .set_position(entity, Vec2::new(t.translation.x, t.translation.y));
+            }
+            if self.ball_3d_entity == Some(entity) {
+                self.physics_3d.set_position(entity, t.translation);
+            }
+        }
+        if let Some(h) = pending_jump {
+            let _ = self.trigger_2d_jump(h);
+        }
+        if pending_bounce {
+            let _ = self.trigger_3d_bounce();
+        }
+        host_commands
+    }
+
+    /// Returns the number of compiled, running ForgeScript instances in Play Mode.
+    #[must_use]
+    pub fn active_script_count(&self) -> usize {
+        self.scripts.len()
     }
 
     /// Fires a 2D jump impulse on the runtime Slime body, returning its world position.

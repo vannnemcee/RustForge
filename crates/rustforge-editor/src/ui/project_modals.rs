@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
-use egui::{Color32, CornerRadius, Margin, RichText};
+use egui::{CornerRadius, Margin, RichText};
 use rustforge_core::WorkspaceMode;
-use rustforge_project::{Project, ProjectManager, TargetPlatform};
+use rustforge_project::{ExportLogLevel, Project, TargetPlatform};
 
 use crate::ui::theme;
 use crate::ui::{EditorAction, EditorUiState, ProjectSettingsTab};
@@ -20,6 +20,7 @@ pub fn draw_project_modals(
     draw_new_project_modal(ctx, ui_state);
     draw_open_project_modal(ctx, ui_state);
     draw_project_settings_modal(ctx, ui_state, project, active_scene_rel);
+    draw_export_modal(ctx, ui_state, project);
 }
 
 fn draw_new_project_modal(ctx: &egui::Context, ui_state: &mut EditorUiState) {
@@ -123,7 +124,7 @@ fn draw_open_project_modal(ctx: &egui::Context, ui_state: &mut EditorUiState) {
                 ui.label(RichText::new("Discovered Projects in projects/").strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("Refresh").clicked() {
-                        ui_state.discovered_projects = ProjectManager::discover_projects("projects");
+                        ui_state.refresh_discovered_projects();
                     }
                 });
             });
@@ -439,17 +440,158 @@ fn draw_project_settings_modal(
     ui_state.show_project_settings_modal = open && !close_requested;
 }
 
+fn draw_export_modal(
+    ctx: &egui::Context,
+    ui_state: &mut EditorUiState,
+    project: &mut Project,
+) {
+    if !ui_state.show_export_modal {
+        return;
+    }
+
+    let mut open = ui_state.show_export_modal;
+    let mut close_requested = false;
+    egui::Window::new(format!("Build & Export — {}", project.manifest.name))
+        .collapsible(false)
+        .resizable(true)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            egui::Grid::new("export_settings_grid")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Target Platform");
+                    egui::ComboBox::from_id_salt("export_target_platform")
+                        .selected_text(project.manifest.build.target_platform.label())
+                        .show_ui(ui, |ui| {
+                            for plat in [TargetPlatform::WindowsX64, TargetPlatform::LinuxX64] {
+                                ui.selectable_value(
+                                    &mut project.manifest.build.target_platform,
+                                    plat,
+                                    plat.label(),
+                                );
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label("Executable Name");
+                    ui.text_edit_singleline(&mut project.manifest.build.executable_name);
+                    ui.end_row();
+
+                    ui.label("Output Folder");
+                    ui.text_edit_singleline(&mut project.manifest.build.output_dir);
+                    ui.end_row();
+
+                    ui.label("Startup Scene");
+                    ui.label(
+                        RichText::new(&project.manifest.settings.startup_scene)
+                            .monospace()
+                            .color(theme::ACCENT_AMBER),
+                    );
+                    ui.end_row();
+
+                    ui.label("Build Profile");
+                    ui.checkbox(
+                        &mut project.manifest.build.release_mode,
+                        "Release Optimized (slower compile, faster exe)",
+                    );
+                    ui.end_row();
+
+                    ui.label("Asset Packaging");
+                    ui.checkbox(
+                        &mut project.manifest.build.include_default_assets,
+                        "Bundle shared engine assets/ alongside project assets",
+                    );
+                    ui.end_row();
+                });
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Export Standalone Game").color(theme::TEXT_ON_ACCENT),
+                        )
+                        .fill(theme::ACCENT_BLUE),
+                    )
+                    .clicked()
+                {
+                    ui_state.push_action(EditorAction::ExportProjectBuild);
+                }
+                if ui.button("Save Build Settings").clicked() {
+                    ui_state.push_action(EditorAction::SaveProject);
+                }
+                if ui.button("Close").clicked() {
+                    close_requested = true;
+                }
+            });
+
+            if let Some(report) = &ui_state.last_export_report {
+                ui.add_space(8.0);
+                ui.separator();
+                let (status_lbl, status_col) = if report.success {
+                    (
+                        format!(
+                            "EXPORT SUCCEEDED — {} files ({:.2} MB) -> {}",
+                            report.files_packaged,
+                            report.total_bytes as f64 / (1024.0 * 1024.0),
+                            report.executable_path.display()
+                        ),
+                        theme::ACCENT_GREEN,
+                    )
+                } else {
+                    (
+                        format!(
+                            "EXPORT FAILED — {}",
+                            report.error.as_deref().unwrap_or("Unknown error")
+                        ),
+                        theme::ACCENT_RED,
+                    )
+                };
+                ui.label(RichText::new(status_lbl).color(status_col).strong());
+                ui.add_space(4.0);
+
+                ui.label(RichText::new("Build & Packaging Logs:").color(theme::TEXT_MUTED).small());
+                egui::ScrollArea::vertical()
+                    .id_salt("export_logs_scroll")
+                    .max_height(150.0)
+                    .show(ui, |ui| {
+                        for entry in &report.logs {
+                            let col = match entry.level {
+                                ExportLogLevel::Info => theme::ACCENT_BLUE,
+                                ExportLogLevel::Warn => theme::ACCENT_AMBER,
+                                ExportLogLevel::Error => theme::ACCENT_RED,
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!("[{}]", entry.level.tag()))
+                                        .color(col)
+                                        .monospace()
+                                        .small()
+                                        .strong(),
+                                );
+                                ui.label(RichText::new(&entry.message).monospace().small());
+                            });
+                        }
+                    });
+            }
+        });
+    ui_state.show_export_modal = open && !close_requested;
+}
+
 fn draw_project_status_banner(ui: &mut egui::Ui, status: Option<&(bool, String)>) {
     if let Some((ok, msg)) = status {
         ui.add_space(6.0);
         egui::Frame::NONE
             .fill(if *ok {
-                Color32::from_rgba_unmultiplied(22, 101, 52, 80)
+                theme::with_alpha(theme::ACCENT_GREEN, 40)
             } else {
-                Color32::from_rgba_unmultiplied(153, 27, 27, 80)
+                theme::BG_ERROR_BANNER
             })
-            .corner_radius(CornerRadius::same(4))
-            .inner_margin(Margin::symmetric(8, 5))
+            .corner_radius(CornerRadius::same(theme::RADIUS_MD))
+            .inner_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.colored_label(
                     if *ok {

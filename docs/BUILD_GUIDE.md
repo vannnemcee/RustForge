@@ -1,57 +1,59 @@
 # RustForge Engine — Build & Export Guide
 
-> **Status:** Workspace Build Active (Milestone 1); Standalone Game Export Pipeline Planned (Milestone 15)
+> **Status:** Windows x64 Standalone `.exe` Export Pipeline Active & Verified (Milestone 15)
 > **Last Updated:** 2026-12-25
 
 ---
 
-## 1. Building the Engine Workspace (Verified)
-
-### Requirements
-- Rust `1.85+` (verified with `rustc 1.100.1`, `cargo 1.100.1`)
-- Windows 10/11 (primary verified development OS)
-
-### Windows Toolchain Notes (Verified for Milestone 2)
-- Verified on `stable-x86_64-pc-windows-gnu` paired with **WinLibs MinGW-w64 (POSIX, MSVCRT)** (`winget install --id BrechtSanders.WinLibs.POSIX.MSVCRT`) for `dlltool.exe` + `as.exe` (`raw-dylib` support required by `windows-sys`, `libloading`, and `parking_lot_core`).
-- `.cargo/config.toml` sets `rustflags = ["-C", "link-self-contained=yes"]` for `x86_64-pc-windows-gnu` so Rust's self-contained linker avoids MinGW GCC path-quoting issues when WinLibs is installed under a Windows user directory containing spaces.
-- Alternatively, `stable-x86_64-pc-windows-msvc` with Visual Studio C++ Build Tools works out of the box on Windows.
-- Note: Restart any PowerShell terminal opened before installing WinLibs so the updated `PATH` is picked up.
-- Root `Cargo.toml` configures `[profile.dev]` (`debug = "line-tables-only"`, external packages `debug = false` and `opt-level = 1`) to keep `target/` compact (~1.4 GB instead of 6+ GB) and keep real-time debug frame rates high.
-- To run Clippy locally, install the component with: `rustup component add clippy`.
-
-### Standard Verification Commands
+## 1. Building the Engine Workspace
 
 ```powershell
-# Fast compilation check across all 14 crates
+# Type-check all 14 workspace crates
 cargo check --workspace
 
-# Run unit and integration tests across all crates
+# Run all unit tests
 cargo test --workspace
 
-# Build debug artifacts
+# Build editor (`rustforge.exe`) and standalone player (`rustforge-player.exe`)
 cargo build --workspace
-
-# Build optimized release artifacts
-cargo build --workspace --release
-
-# Run Clippy static analysis
-cargo clippy --workspace --all-targets
 ```
 
 ---
 
-## 2. Standalone Game Export Pipeline (Planned — Milestone 15)
+## 2. Exporting a Standalone Windows Game
 
-The export pipeline (`rustforge-project` + `rustforge-runtime`) is planned to support:
+### From the Visual Editor
+1. Open your project (`Project -> Open Project...` or use the default project).
+2. Open **`Project -> Build & Export Game...`** (or **`File -> Build & Export Game...`**).
+3. Configure **Executable Name**, **Output Folder**, **Target Platform** (`Windows x64 (.exe)`), **Build Profile** (Fast Debug vs Release Optimized), and **Asset Packaging**.
+4. Click **`Export Standalone Game`** — build progress, file counts, bundle size, and any errors appear immediately in the log viewer.
 
-- Build configuration profiles (Debug / Release, target platform, entry scene).
-- Asset packaging and validation.
-- Standalone runtime binary bundling.
-- Structured build logs and actionable error reporting in the Editor Console.
+### From the Command Line
+```powershell
+# Export a project directly into <project>/builds/windows_x64/
+cargo run -p rustforge-editor -- --export projects/default_project
 
-### Target Platform Support Status
+# Run the exported standalone Windows game executable directly!
+.\projects\default_project\builds\windows_x64\default_project.exe
+```
 
-| Platform | Status | Notes |
-| :--- | :--- | :--- |
-| Windows Desktop (`.exe`) | Planned (Milestone 15) | First export target; will only be marked supported after an end-to-end exported build is verified. |
-| Linux Desktop | Future Extension | Planned after Windows export is stable and verified. |
+---
+
+## 3. Exported Bundle Layout
+
+```text
+<project>/builds/windows_x64/
+├── <executable_name>.exe    # Standalone RustForge player (zero egui editor overhead)
+├── rustforge.ron            # Project window, startup scene, and audio settings
+├── export_report.ron        # Structured export summary and build logs
+├── scenes/                  # All packaged project scenes
+│   └── main.ron
+└── assets/                  # Packaged project + shared engine models, sprites, audio, shaders
+```
+
+---
+
+## 4. Platform Verification Status
+
+- **Windows x64 (`.exe`):** **Verified** — built, packaged, and executed standalone on Windows with Vulkan GPU rendering (`wgpu 24`), Rapier2D/Rapier3D physics, and Kira CPAL audio.
+- **Linux x64:** **Planned** — cross-compilation from Windows is intentionally rejected with a clear message until verified on a Linux host.

@@ -6,9 +6,12 @@
 //! `rustforge-renderer`'s [`rustforge_renderer::GpuContext`].
 
 pub mod app;
+pub mod asset_packs;
 pub mod cli;
+pub mod file_dialog;
 pub mod history;
 pub mod input_bridge;
+pub mod recent_projects;
 pub mod ui;
 
 pub use app::{

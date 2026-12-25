@@ -1,0 +1,17 @@
+[package]
+name = "rustforge-script"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Embedded GDScript/Unity-inspired ForgeScript (.rf) game scripting language and VM for RustForge Engine."
+
+[dependencies]
+rustforge-core.workspace = true
+rustforge-input.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

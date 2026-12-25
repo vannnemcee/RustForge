@@ -6,7 +6,8 @@ use rustforge_core::{Transform, WorkspaceMode};
 use serde::{Deserialize, Serialize};
 
 use crate::components::{
-    Active, CameraComponent, LightComponent, MeshComponent3D, Name, SpriteComponent2D, Tag,
+    Active, CameraComponent, LightComponent, MeshComponent3D, Name, ScriptComponent,
+    SpriteComponent2D, Tag,
 };
 use crate::entity::Entity;
 use crate::error::{SceneError, SceneResult};
@@ -61,6 +62,9 @@ pub struct SerializedEntity {
     pub camera: Option<CameraComponent>,
     /// Optional 2D/3D light component descriptor.
     pub light: Option<LightComponent>,
+    /// Optional attached ForgeScript (`.rf`) behavior component.
+    #[serde(default)]
+    pub script: Option<ScriptComponent>,
 }
 
 /// Versioned, self-contained scene snapshot suitable for saving to disk or cloning for
@@ -115,7 +119,7 @@ impl Scene {
         let active = self
             .world
             .get_component::<Active>(entity)
-            .map_or(true, |a| a.0);
+            .is_none_or(|a| a.0);
         let transform = self
             .world
             .get_component::<Transform>(entity)
@@ -128,6 +132,7 @@ impl Scene {
         let mesh_3d = self.world.get_component::<MeshComponent3D>(entity).cloned();
         let camera = self.world.get_component::<CameraComponent>(entity).copied();
         let light = self.world.get_component::<LightComponent>(entity).copied();
+        let script = self.world.get_component::<ScriptComponent>(entity).cloned();
 
         out.push(SerializedEntity {
             name,
@@ -139,6 +144,7 @@ impl Scene {
             mesh_3d,
             camera,
             light,
+            script,
         });
 
         for &child in self.world.children_of(entity) {
@@ -182,6 +188,9 @@ impl Scene {
             }
             if let Some(light) = item.light {
                 scene.world.insert_component(entity, light);
+            }
+            if let Some(script) = &item.script {
+                scene.world.insert_component(entity, script.clone());
             }
             spawned.push(entity);
         }

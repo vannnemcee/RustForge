@@ -8,6 +8,7 @@
 pub mod config;
 pub mod error;
 pub mod logging;
+pub mod profiler;
 pub mod resource;
 pub mod time;
 pub mod types;
@@ -19,6 +20,7 @@ pub use logging::{
     ConsoleLogEntry, ConsoleLogLevel, clear_console_logs, console_logs, init_logging,
     push_console_log,
 };
+pub use profiler::{FrameProfiler, FrameSample, ProfilerSummary};
 pub use resource::{Handle, ResourcePool, Resources};
 pub use time::Time;
 pub use types::{Color, Rect, Transform};

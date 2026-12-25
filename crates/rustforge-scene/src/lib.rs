@@ -11,7 +11,7 @@ pub mod serialization;
 
 pub use components::{
     Active, CameraComponent, Children, GlobalTransform, LightComponent, LightKind, MeshComponent3D,
-    Name, Parent, Primitive3D, SpriteComponent2D, Tag,
+    Name, Parent, Primitive3D, ScriptComponent, SpriteComponent2D, Tag,
 };
 pub use ecs::{Component, World};
 pub use entity::Entity;

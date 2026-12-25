@@ -133,7 +133,7 @@ pub fn intersect_ray_plane_y(ray_origin: Vec3, ray_dir: Vec3, plane_y: f32) -> O
         return None;
     }
     let t = (plane_y - ray_origin.y) / ray_dir.y;
-    if t >= 0.0 && t < 500.0 {
+    if (0.0..500.0).contains(&t) {
         Some(ray_origin + ray_dir * t)
     } else {
         None
@@ -279,6 +279,7 @@ pub fn pick_entity_2d(
 
 /// Renders viewport grids, axis indicator, selection outlines, and handles interactive
 /// picking + Move/Rotate/Scale gizmos inside the Scene Viewport rect.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_and_interact_viewport_overlays(
     ui: &egui::Ui,
     rect: Rect,
@@ -316,20 +317,20 @@ fn draw_grid_3d(painter: &egui::Painter, rect: Rect, cam: &Camera3D) {
         let f = i as f32;
         let (x_col, z_col, width) = if i == 0 {
             (
-                Color32::from_rgba_unmultiplied(235, 75, 75, 165),
-                Color32::from_rgba_unmultiplied(70, 145, 245, 165),
+                theme::GIZMO_GRID_X,
+                theme::GIZMO_GRID_Z,
                 1.6_f32,
             )
         } else if i % 5 == 0 {
             (
-                Color32::from_rgba_unmultiplied(150, 162, 190, 80),
-                Color32::from_rgba_unmultiplied(150, 162, 190, 80),
+                theme::GIZMO_GRID_MAJOR,
+                theme::GIZMO_GRID_MAJOR,
                 1.1_f32,
             )
         } else {
             (
-                Color32::from_rgba_unmultiplied(120, 132, 158, 42),
-                Color32::from_rgba_unmultiplied(120, 132, 158, 42),
+                theme::GIZMO_GRID_MINOR,
+                theme::GIZMO_GRID_MINOR,
                 1.0_f32,
             )
         };
@@ -402,12 +403,12 @@ fn draw_axis_indicator_3d(painter: &egui::Painter, rect: Rect, cam: &Camera3D) {
     painter.circle_filled(
         center,
         radius + 6.0,
-        Color32::from_rgba_unmultiplied(16, 18, 25, 195),
+        theme::OVERLAY_BG,
     );
     painter.circle_stroke(
         center,
         radius + 6.0,
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(68, 78, 104, 180)),
+        Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
     );
 
     let view = cam.view_matrix();
@@ -460,9 +461,9 @@ fn draw_grid_2d(painter: &egui::Painter, rect: Rect, cam: &Camera2D, step: f32) 
         let p0 = project_world_to_viewport_2d(cam, Vec2::new(wx, min_y), rect);
         let p1 = project_world_to_viewport_2d(cam, Vec2::new(wx, max_y), rect);
         let stroke = if ix == 0 {
-            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(64, 200, 120, 140))
+            Stroke::new(1.5_f32, theme::GIZMO_GRID_Y)
         } else {
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(125, 138, 165, 36))
+            Stroke::new(1.0_f32, theme::GIZMO_GRID_MINOR)
         };
         painter.line_segment([p0, p1], stroke);
     }
@@ -474,11 +475,124 @@ fn draw_grid_2d(painter: &egui::Painter, rect: Rect, cam: &Camera2D, step: f32) 
         let p0 = project_world_to_viewport_2d(cam, Vec2::new(min_x, wy), rect);
         let p1 = project_world_to_viewport_2d(cam, Vec2::new(max_x, wy), rect);
         let stroke = if iy == 0 {
-            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(235, 80, 80, 140))
+            Stroke::new(1.5_f32, theme::GIZMO_GRID_X)
         } else {
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(125, 138, 165, 36))
+            Stroke::new(1.0_f32, theme::GIZMO_GRID_MINOR)
         };
         painter.line_segment([p0, p1], stroke);
+    }
+}
+
+/// Draws a Blender / Unity-style glowing orange 3D wireframe outline hugging the selected
+/// entity's exact oriented bounding shape (`Cube`, `Plane`, `Sphere`, `Cylinder`, `Capsule`, or GLB).
+fn draw_selection_outline_3d(
+    painter: &egui::Painter,
+    vp: Mat4,
+    rect: Rect,
+    global: GlobalTransform,
+    mesh: &MeshComponent3D,
+) {
+    let model = global.to_mat4();
+    let glow = Stroke::new(4.2_f32, theme::SELECTION_OUTLINE_SOFT);
+    let core = Stroke::new(1.8_f32, theme::SELECTION_ORANGE);
+
+    let xform = |p: Vec3| model.transform_point3(p);
+    let draw_edge = |a: Vec3, b: Vec3| {
+        let wa = xform(a);
+        let wb = xform(b);
+        draw_clipped_line_3d(painter, vp, rect, wa, wb, glow);
+        draw_clipped_line_3d(painter, vp, rect, wa, wb, core);
+    };
+
+    let draw_box = |min: Vec3, max: Vec3| {
+        let c = [
+            Vec3::new(min.x, min.y, min.z),
+            Vec3::new(max.x, min.y, min.z),
+            Vec3::new(max.x, min.y, max.z),
+            Vec3::new(min.x, min.y, max.z),
+            Vec3::new(min.x, max.y, min.z),
+            Vec3::new(max.x, max.y, min.z),
+            Vec3::new(max.x, max.y, max.z),
+            Vec3::new(min.x, max.y, max.z),
+        ];
+        const EDGES: [(usize, usize); 12] = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ];
+        for (i, j) in EDGES {
+            draw_edge(c[i], c[j]);
+        }
+    };
+
+    let draw_ring = |center: Vec3, u: Vec3, v: Vec3, radius: f32, segments: usize| {
+        for s in 0..segments {
+            let t0 = (s as f32 / segments as f32) * std::f32::consts::TAU;
+            let t1 = ((s + 1) as f32 / segments as f32) * std::f32::consts::TAU;
+            let p0 = center + (u * t0.cos() + v * t0.sin()) * radius;
+            let p1 = center + (u * t1.cos() + v * t1.sin()) * radius;
+            draw_edge(p0, p1);
+        }
+    };
+
+    match mesh.primitive {
+        Some(Primitive3D::Cube) => {
+            let h = 0.685_f32;
+            draw_box(Vec3::splat(-h), Vec3::splat(h));
+        }
+        Some(Primitive3D::Plane) => {
+            let h = 6.02_f32;
+            let y = 0.02_f32;
+            let c = [
+                Vec3::new(-h, y, -h),
+                Vec3::new(h, y, -h),
+                Vec3::new(h, y, h),
+                Vec3::new(-h, y, h),
+            ];
+            draw_edge(c[0], c[1]);
+            draw_edge(c[1], c[2]);
+            draw_edge(c[2], c[3]);
+            draw_edge(c[3], c[0]);
+        }
+        Some(Primitive3D::Sphere) => {
+            let r = 0.665_f32;
+            draw_ring(Vec3::ZERO, Vec3::X, Vec3::Z, r, 28);
+            draw_ring(Vec3::ZERO, Vec3::X, Vec3::Y, r, 28);
+            draw_ring(Vec3::ZERO, Vec3::Z, Vec3::Y, r, 28);
+        }
+        Some(Primitive3D::Cylinder) => {
+            let r = 0.56_f32;
+            let hh = 0.76_f32;
+            draw_ring(Vec3::new(0.0, hh, 0.0), Vec3::X, Vec3::Z, r, 24);
+            draw_ring(Vec3::new(0.0, -hh, 0.0), Vec3::X, Vec3::Z, r, 24);
+            for (sx, sz) in [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)] {
+                draw_edge(Vec3::new(sx, -hh, sz), Vec3::new(sx, hh, sz));
+            }
+        }
+        Some(Primitive3D::Capsule) => {
+            let r = 0.46_f32;
+            let cy = 0.425_f32;
+            draw_ring(Vec3::new(0.0, cy, 0.0), Vec3::X, Vec3::Z, r, 22);
+            draw_ring(Vec3::new(0.0, -cy, 0.0), Vec3::X, Vec3::Z, r, 22);
+            draw_ring(Vec3::new(0.0, cy, 0.0), Vec3::X, Vec3::Y, r, 20);
+            draw_ring(Vec3::new(0.0, -cy, 0.0), Vec3::Z, Vec3::Y, r, 20);
+            for (sx, sz) in [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)] {
+                draw_edge(Vec3::new(sx, -cy, sz), Vec3::new(sx, cy, sz));
+            }
+        }
+        None => {
+            // Imported glTF / GLB model (e.g., Golden Pyramid sitting on Y = 0..1.25)
+            draw_box(Vec3::new(-0.72, -0.02, -0.72), Vec3::new(0.72, 1.28, 0.72));
+        }
     }
 }
 
@@ -502,6 +616,13 @@ fn interact_3d_gizmo_and_picking(
     if let Some(selected) = ui_state.selected_entity {
         if scene.world.is_alive(selected) {
             if let Some(global) = scene.world.get_component::<GlobalTransform>(selected).copied() {
+                // Draw Blender / Unity-style glowing orange 3D wireframe selection outline
+                if let Some(mesh_desc) = scene.world.get_component::<MeshComponent3D>(selected) {
+                    if mesh_desc.visible {
+                        draw_selection_outline_3d(painter, vp, rect, global, mesh_desc);
+                    }
+                }
+
                 let world_pos = global.translation();
                 let dist = (cam.position() - world_pos).length().max(0.8);
                 let gizmo_len = (dist * 0.17).clamp(0.45, 6.0);
@@ -511,7 +632,7 @@ fn interact_3d_gizmo_and_picking(
                     painter.circle_stroke(
                         origin_2d,
                         10.0,
-                        Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(250, 204, 21, 180)),
+                        Stroke::new(1.5_f32, theme::GIZMO_RING),
                     );
 
                     let active_axis = ui_state.gizmo_drag.as_ref().map(|d| d.axis);
@@ -522,6 +643,7 @@ fn interact_3d_gizmo_and_picking(
                     ];
 
                     match ui_state.active_tool {
+                        EditorTool::Pan => {}
                         EditorTool::Move | EditorTool::Scale => {
                             let is_scale = ui_state.active_tool == EditorTool::Scale;
                             let mut best_dist = 14.0_f32;
@@ -566,7 +688,7 @@ fn interact_3d_gizmo_and_picking(
                                     || (active_axis.is_none()
                                         && hovered_axis.is_some_and(|h| h.0 == axis));
                                 let color = if is_hot {
-                                    Color32::from_rgb(253, 224, 71)
+                                    theme::GIZMO_HOT
                                 } else {
                                     base_color
                                 };
@@ -591,7 +713,7 @@ fn interact_3d_gizmo_and_picking(
                                     Rect::from_center_size(origin_2d, EguiVec2::splat(10.0)),
                                     2.0,
                                     if hot {
-                                        Color32::from_rgb(253, 224, 71)
+                                        theme::GIZMO_HOT
                                     } else {
                                         Color32::WHITE
                                     },
@@ -630,7 +752,7 @@ fn interact_3d_gizmo_and_picking(
                                     || (active_axis.is_none()
                                         && hovered_axis.is_some_and(|h| h.0 == axis));
                                 let color = if is_hot {
-                                    Color32::from_rgb(253, 224, 71)
+                                    theme::GIZMO_HOT
                                 } else {
                                     base_color
                                 };
@@ -687,6 +809,7 @@ fn interact_3d_gizmo_and_picking(
                 let snap_3d = ui_state.grid_snap_3d;
 
                 match drag.tool {
+                    EditorTool::Pan => {}
                     EditorTool::Move => {
                         let amount = mouse_delta.dot(drag.screen_axis) * drag.world_per_pixel;
                         let world_delta = match drag.axis {
@@ -779,7 +902,7 @@ fn interact_2d_gizmo_and_picking(
                 let pos_2d = Vec2::new(global.translation().x, global.translation().y);
                 let origin_px = project_world_to_viewport_2d(cam, pos_2d, rect);
 
-                // Draw selection bounding box for 2D Sprite entities
+                // Draw Blender/Unity-style glowing orange bounding outline + corner handles for 2D Sprites
                 if let Some(sprite) = scene.world.get_component::<SpriteComponent2D>(selected) {
                     let half = sprite.size * Vec2::new(global.scale().x.abs(), global.scale().y.abs()) * 0.5;
                     let tl = project_world_to_viewport_2d(cam, pos_2d + Vec2::new(-half.x, half.y), rect);
@@ -788,9 +911,27 @@ fn interact_2d_gizmo_and_picking(
                     painter.rect_stroke(
                         sel_rect,
                         2.0,
-                        Stroke::new(1.6_f32, Color32::from_rgb(253, 224, 71)),
+                        Stroke::new(4.0_f32, theme::SELECTION_OUTLINE_SOFT),
                         egui::StrokeKind::Outside,
                     );
+                    painter.rect_stroke(
+                        sel_rect,
+                        2.0,
+                        Stroke::new(1.8_f32, theme::SELECTION_ORANGE),
+                        egui::StrokeKind::Outside,
+                    );
+                    for corner in [
+                        sel_rect.left_top(),
+                        sel_rect.right_top(),
+                        sel_rect.right_bottom(),
+                        sel_rect.left_bottom(),
+                    ] {
+                        painter.rect_filled(
+                            Rect::from_center_size(corner, EguiVec2::splat(6.0)),
+                            1.0,
+                            theme::SELECTION_ORANGE,
+                        );
+                    }
                 }
 
                 let world_per_px = 1.0 / cam.zoom.max(0.05);
@@ -798,6 +939,7 @@ fn interact_2d_gizmo_and_picking(
                 let active_axis = ui_state.gizmo_drag.as_ref().map(|d| d.axis);
 
                 match ui_state.active_tool {
+                    EditorTool::Pan => {}
                     EditorTool::Move | EditorTool::Scale => {
                         let is_scale = ui_state.active_tool == EditorTool::Scale;
                         let tip_x = origin_px + EguiVec2::new(handle_px, 0.0);
@@ -827,7 +969,7 @@ fn interact_2d_gizmo_and_picking(
                         ] {
                             let hot = active_axis == Some(axis)
                                 || (active_axis.is_none() && hovered_axis.is_some_and(|h| h.0 == axis));
-                            let col = if hot { Color32::from_rgb(253, 224, 71) } else { base_col };
+                            let col = if hot { theme::GIZMO_HOT } else { base_col };
                             painter.line_segment(
                                 [origin_px, tip],
                                 Stroke::new(if hot { 3.2_f32 } else { 2.4_f32 }, col),
@@ -850,7 +992,7 @@ fn interact_2d_gizmo_and_picking(
                             Rect::from_center_size(origin_px, EguiVec2::splat(11.0)),
                             2.0,
                             if center_hot {
-                                Color32::from_rgb(253, 224, 71)
+                                theme::GIZMO_HOT
                             } else {
                                 Color32::WHITE
                             },
@@ -871,7 +1013,7 @@ fn interact_2d_gizmo_and_picking(
                             Stroke::new(
                                 if hot { 3.2_f32 } else { 2.2_f32 },
                                 if hot {
-                                    Color32::from_rgb(253, 224, 71)
+                                    theme::GIZMO_HOT
                                 } else {
                                     theme::ACCENT_BLUE
                                 },
@@ -922,6 +1064,7 @@ fn interact_2d_gizmo_and_picking(
                 let snap_2d = ui_state.grid_snap_2d;
 
                 match drag.tool {
+                    EditorTool::Pan => {}
                     EditorTool::Move => {
                         let start_w = viewport_to_world_2d(cam, rect, drag.start_mouse);
                         let curr_w = viewport_to_world_2d(cam, rect, mouse);

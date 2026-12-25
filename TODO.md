@@ -33,7 +33,7 @@ Tasks are marked `[x]` **only after** implementation and verification (`cargo ch
 
 ---
 
-## Medium Priority (Milestones 7–14 Complete; Upcoming — Milestone 15)
+## Medium Priority (Milestones 7–15 Complete!)
 
 - [x] **Milestone 7:** Implement 2D Tilemap (layers, paint/erase, grid snapping, solid tile colliders, RON/JSON save/load), `rustforge-animation` 2D Sprite Animation (`SpriteAnimator`, clips, looping, speed, state switching), `rustforge-physics-2d` Rapier2D physics (static/dynamic/kinematic bodies, box/circle colliders, gravity, collision events, raycasting), 2D dynamic point lighting in WGSL, and `ParticleEmitter2D`, all live in `rustforge-editor` (69 tests passed, verified live on Vulkan).
 - [x] **Milestone 8:** Implement `rustforge-assets` glTF/GLB importer (`gltf 1.4.1`, `ModelData`, `assets/models/pyramid.glb`), Cook-Torrance PBR + `Texture3D` albedo mapping + `SpotLight` + procedural `skybox.wgsl` in `rustforge-renderer-3d`, `rustforge-physics-3d` Rapier3D physics (static/dynamic/kinematic, box/sphere/capsule colliders, gravity, collisions, 3D raycasting), and 3D skeletal animation (`Skeleton`, `AnimationClip3D`, `SkeletalAnimator`) in `rustforge-animation`, all live in `rustforge-editor` (71 tests passed, verified live on Vulkan).
@@ -43,12 +43,12 @@ Tasks are marked `[x]` **only after** implementation and verification (`cargo ch
 - [x] **Milestone 12:** Integrate Kira (`0.10.8`) audio engine in `rustforge-audio` (`AudioEngine`, clip caching, `.wav`/`.ogg`/`.mp3`/`.flac` playback, master volume/mute, `AudioSourceComponent`, built-in PCM WAV SFX synthesizer generating `jump.wav`/`bounce.wav`/`chime.wav`) and live 2D `SpriteAnimator` + 3D `SkeletalAnimator` Inspector playback/scrubbing controls & Asset Browser audio previews (85 tests passed, verified live on Vulkan + CPAL audio).
 - [x] **Milestone 13:** Implement isolated `rustforge-runtime` (`GameRuntime`, `RuntimeState`, `RuntimeInput`, `RuntimeStepReport`) with full Play/Pause/Resume/Stop isolation (clones editor `SceneDocument` into independent runtime scene & Rapier2D/Rapier3D physics worlds, preserving untouched original editor scene on Stop), integrated with `F6` shortcut, `Resume` button, and Play/Paused viewport banner in `rustforge-editor` (85 tests passed, verified live on Vulkan + CPAL).
 - [x] **Milestone 14:** Implement `rustforge-project` (`ProjectManifest` `rustforge.ron` schema v1, `ProjectSettings`, `BuildSettings`, `TargetPlatform`, `Project`, `ProjectManager` create/open/discover/save & multi-scene management) and native editor modals (`New Project`, `Open Project`, `Project Settings & Scenes`) with live auto-bootstrapped `projects/default_project/` (86 tests passed, all 14 crates active, verified live on Vulkan + CPAL).
-- [ ] **Milestone 15:** Implement Windows build & export pipeline with asset/runtime packaging.
+- [x] **Milestone 15:** Implement standalone Windows game player (`rustforge-player` in `rustforge-runtime`, zero editor UI), `ExportPipeline` in `rustforge-project` (validation, binary build, manifest/scene/asset bundling, structured build logs, honest Linux rejection on Windows), native editor **Build & Export Game...** modal + `--export` CLI, and verified live execution of exported `default_project.exe` on Vulkan + Kira CPAL (`919.9 FPS`, 88 tests passed).
 
 ---
 
-## Low Priority (Milestone 16 & Post-1.0)
+## Low Priority (Milestone 16 Complete — Post-1.0 Backlog)
 
-- [ ] **Milestone 16:** Profile CPU/GPU frame times, optimize batching and memory usage, and expand integration tests.
-- [ ] Add verified Linux standalone export target.
-- [ ] Design animation blending and post-processing extensions.
+- [x] **Milestone 16:** Implement built-in `FrameProfiler` & Performance Profiler UI window (120-frame sparkline, 1% low FPS, subsystem timings, GPU/Asset/Audio/Undo resource counters), fix 3D material & 2D texture leaks in `sync_entity_gpu`, configure `[profile.release]` LTO/strip, add cross-crate integration test suite covering all 14 crates (**94 passed, 0 failed**), audit documentation, and verify live 3D/2D/standalone export on Vulkan + Kira (`v1.0.0`).
+- [ ] Add verified Linux standalone export target on a native Linux host.
+- [ ] Design 3D animation state-machine blending and post-processing extensions.

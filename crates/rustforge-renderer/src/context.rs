@@ -293,6 +293,66 @@ impl<'window> GpuContext<'window> {
         Ok(())
     }
 
+    /// Executes a GPU pre-pass (e.g., 3D directional shadow map) followed by the main
+    /// swapchain color+depth pass inside a single command encoder submission.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RendererError::SurfaceAcquire`] if the swapchain surface is lost,
+    /// outdated, timed out, or out of memory.
+    pub fn render_frame_with_prepass_and_depth<P, F>(
+        &self,
+        depth_view: &wgpu::TextureView,
+        prepass_fn: P,
+        draw_fn: F,
+    ) -> RendererResult<()>
+    where
+        P: FnOnce(&mut wgpu::CommandEncoder),
+        F: FnOnce(&mut wgpu::RenderPass<'_>),
+    {
+        let output = self.surface.get_current_texture()?;
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("RustForge Prepass + Main Frame Encoder"),
+            });
+
+        prepass_fn(&mut encoder);
+
+        {
+            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("RustForge Main Render Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(self.clear_color.to_wgpu()),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            draw_fn(&mut render_pass);
+        }
+
+        self.queue.submit(std::iter::once(encoder.finish()));
+        output.present();
+        Ok(())
+    }
+
     /// Acquires the swapchain texture, builds custom multi-pass GPU commands via `encode_fn`
     /// (for example, an offscreen scene viewport pass followed by an `egui` UI pass),
     /// submits the encoded command buffers, and presents the swapchain frame.

@@ -1,6 +1,6 @@
 # RustForge Engine — Architecture
 
-> **Status:** Active (Milestone 8 — 3D Systems Complete)
+> **Status:** Complete (`v1.0.0` — All 16 Milestones & 14 Crates Active)
 > **Last Updated:** 2026-12-25
 
 ---
@@ -49,20 +49,22 @@ RustForge Engine is structured as a **layered, modular Cargo workspace** of 14 c
            └──────────────────────────────────────────────────────────┘
 ```
 
-### Current Active Dependency Edges (Milestones 1–8)
+### Active Dependency Edges (`v1.0.0` — All 14 Crates Active)
 
-- `rustforge-editor` → `rustforge-animation`, `rustforge-assets`, `rustforge-core`, `rustforge-input`, `rustforge-physics-2d`, `rustforge-physics-3d`, `rustforge-renderer`, `rustforge-renderer-2d`, `rustforge-renderer-3d`, `rustforge-scene`, `winit`, `tracing`, `thiserror`
+- `rustforge-editor` → all 13 library crates + `egui`, `egui-wgpu`, `egui-winit`, `winit`, `tracing`, `thiserror`
+- `rustforge-runtime` (lib + `rustforge-player` standalone bin, zero `egui`) → `rustforge-animation`, `rustforge-assets`, `rustforge-audio`, `rustforge-core`, `rustforge-input`, `rustforge-physics-2d`, `rustforge-physics-3d`, `rustforge-project`, `rustforge-renderer`, `rustforge-renderer-2d`, `rustforge-renderer-3d`, `rustforge-scene`, `winit`, `tracing`, `thiserror`
+- `rustforge-project` → `rustforge-core`, `rustforge-scene`, `serde`, `ron`, `tracing`, `thiserror`
 - `rustforge-renderer-2d` → `rustforge-assets`, `rustforge-core`, `rustforge-renderer`, `bytemuck`, `serde`, `ron`, `serde_json`, `tracing`, `thiserror`
 - `rustforge-renderer-3d` → `rustforge-assets`, `rustforge-core`, `rustforge-renderer`, `bytemuck`, `tracing`, `thiserror`
 - `rustforge-physics-2d` → `rustforge-core`, `rustforge-scene`, `rapier2d`, `serde`
 - `rustforge-physics-3d` → `rustforge-core`, `rustforge-scene`, `rapier3d`, `serde`
+- `rustforge-audio` → `kira`, `serde`, `tracing`, `thiserror`
 - `rustforge-animation` → `rustforge-core`, `serde`
 - `rustforge-renderer` → `wgpu`, `pollster`, `tracing`, `thiserror`
-- `rustforge-assets` → `rustforge-core`, `gltf`, `image`, `thiserror`
+- `rustforge-assets` → `rustforge-core`, `gltf`, `image`, `serde`, `thiserror`
 - `rustforge-input` → `rustforge-core`
 - `rustforge-scene` → `rustforge-core`, `serde`, `ron`, `serde_json`, `thiserror`
 - `rustforge-core` → `glam`, `serde`, `tracing`, `tracing-subscriber`, `thiserror`
-- The remaining 3 library crates (`rustforge-audio`, `rustforge-runtime`, `rustforge-project`) stay clean and dependency-free until their respective milestones begin.
 
 ---
 

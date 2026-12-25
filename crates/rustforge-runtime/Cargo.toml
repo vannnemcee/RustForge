@@ -7,16 +7,27 @@ authors.workspace = true
 license.workspace = true
 description = "Isolated game execution runtime for Editor Play Mode and exported standalone games."
 
+[[bin]]
+name = "rustforge-player"
+path = "src/bin/rustforge_player.rs"
+
 [dependencies]
 rustforge-animation.workspace = true
+rustforge-assets.workspace = true
+rustforge-audio.workspace = true
 rustforge-core.workspace = true
 rustforge-input.workspace = true
 rustforge-physics-2d.workspace = true
 rustforge-physics-3d.workspace = true
+rustforge-project.workspace = true
+rustforge-renderer.workspace = true
 rustforge-renderer-2d.workspace = true
+rustforge-renderer-3d.workspace = true
 rustforge-scene.workspace = true
+rustforge-script.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+winit.workspace = true
 
 [lints]
 workspace = true

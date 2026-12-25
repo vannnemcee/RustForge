@@ -3,8 +3,10 @@
 //! and 2D/3D `wgpu` rendering loop.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use rustforge_animation::{
     AnimationClip3D, Keyframe, SkeletalAnimator, Skeleton, SpriteAnimationClip, SpriteAnimator,
@@ -13,13 +15,15 @@ use rustforge_animation::{
 use rustforge_assets::{AssetId, AssetManager, ImageData, ModelData, SpriteSheet};
 use rustforge_audio::{AudioEngine, AudioSourceComponent, ensure_default_sfx_files};
 use rustforge_core::{
-    Color, CoreError, EngineConfig, EngineInfo, Quat, Resources, Time, Transform, Vec2, Vec3,
-    WorkspaceMode, init_logging,
+    Color, CoreError, EngineConfig, EngineInfo, FrameProfiler, FrameSample, Quat, Resources, Time,
+    Transform, Vec2, Vec3, WorkspaceMode, init_logging,
 };
 use rustforge_input::{ActionMap, InputBinding, InputState, KeyCode, MouseButton};
 use rustforge_physics_2d::{Collider2D, PhysicsWorld2D, RigidBody2D};
 use rustforge_physics_3d::{Collider3D, PhysicsWorld3D, RigidBody3D};
-use rustforge_project::{Project, ProjectManager, ProjectManifest};
+use rustforge_project::{
+    ExportOptions, ExportPipeline, Project, ProjectManager, ProjectManifest, sanitize_slug,
+};
 use rustforge_renderer::wgpu::SurfaceError;
 use rustforge_renderer::{ClearColor, GpuContext, RendererError, ViewportTarget};
 use rustforge_renderer_2d::{
@@ -33,8 +37,10 @@ use rustforge_renderer_3d::{
 use rustforge_runtime::{GameRuntime, RuntimeInput, RuntimeState};
 use rustforge_scene::{
     Active, CameraComponent, Entity, GameObjectKind, GlobalTransform, LightComponent,
-    MeshComponent3D, Name, Primitive3D, Scene, SceneDocument, SpriteComponent2D, Tag, World,
+    MeshComponent3D, Name, Primitive3D, Scene, SceneDocument, ScriptComponent, SpriteComponent2D,
+    Tag, World,
 };
+use rustforge_script::{ScriptCommand, ScriptPreset, script_preset_source};
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
 use winit::application::ApplicationHandler;
@@ -44,15 +50,19 @@ use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
+use crate::asset_packs::{
+    DownloadEvent, OFFICIAL_ASSETS_BASE_URL, StarterPacksStatus, reset_starter_packs_manifest,
+    spawn_starter_packs_download, total_starter_file_count,
+};
 use crate::cli::LaunchOptions;
+use crate::file_dialog::{open_directory_in_file_manager, spawn_asset_file_picker};
 use crate::history::UndoHistory;
 use crate::input_bridge::handle_window_input_event;
 use crate::ui::{
-    EditorAction, EditorUiState, SimulationState, ViewportStats, apply_rustforge_theme,
-    draw_editor_ui,
+    DEFAULT_LAYOUT_PATH, EditorAction, EditorTool, EditorUiState, SimulationState, ViewportStats,
+    apply_rustforge_theme, default_unity_dock_state, draw_editor_ui, save_dock_layout,
 };
 
-const ACTION_TOGGLE_WORKSPACE: &str = "editor.toggle_workspace";
 const ACTION_EXIT: &str = "editor.exit";
 const ACTION_SAVE_SCENE: &str = "scene.save";
 const ACTION_LOAD_SCENE: &str = "scene.load";
@@ -61,7 +71,6 @@ const ACTION_TOGGLE_LIGHTING_2D: &str = "renderer2d.toggle_lighting";
 const ACTION_TOGGLE_SKYBOX_3D: &str = "renderer3d.toggle_skybox";
 const ACTION_TOGGLE_PIXEL_PERFECT: &str = "camera2d.toggle_pixel_perfect";
 const ACTION_TOGGLE_PROJECTION_3D: &str = "camera3d.toggle_projection";
-const ACTION_RESET_CAMERA: &str = "camera.reset";
 
 const DEFAULT_SPRITE_SHEET_PATH: &str = "assets/sprites/default_sheet.png";
 const DEFAULT_GLB_MODEL_PATH: &str = "assets/models/pyramid.glb";
@@ -169,11 +178,57 @@ pub const fn clear_color_for_workspace(mode: WorkspaceMode) -> ClearColor {
     }
 }
 
-/// Builds the default editor [`ActionMap`] bindings.
+/// Formats the native OS window title bar for the active editor state, consistently
+/// displaying `v1.1.0 Alpha` and reflecting Hub, Script Editor, 2D, or 3D mode.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn format_editor_window_title(
+    app_title: &str,
+    workspace: WorkspaceMode,
+    show_project_hub: bool,
+    script_editor_active: bool,
+    active_script_path: Option<&str>,
+    script_editor_dirty: bool,
+    lighting_2d_enabled: bool,
+    pixel_perfect_2d: bool,
+    ortho_3d: bool,
+    skybox_3d_enabled: bool,
+) -> String {
+    let ver = crate::ui::theme::DISPLAY_VERSION;
+    if show_project_hub {
+        return format!("{app_title} {ver} — Project Hub");
+    }
+    if script_editor_active {
+        return match active_script_path {
+            Some(path) => {
+                let dirty = if script_editor_dirty { "*" } else { "" };
+                format!("{app_title} {ver} — Script Editor ({path}{dirty})")
+            }
+            None => format!("{app_title} {ver} — Script Editor"),
+        };
+    }
+    match workspace {
+        WorkspaceMode::Mode2D => {
+            let light = if lighting_2d_enabled { "Lit" } else { "Unlit" };
+            let snap = if pixel_perfect_2d {
+                " | Pixel-Perfect"
+            } else {
+                ""
+            };
+            format!("{app_title} {ver} — 2D Workspace [{light}{snap}]")
+        }
+        WorkspaceMode::Mode3D => {
+            let proj = if ortho_3d { "Ortho" } else { "Persp" };
+            let sky = if skybox_3d_enabled { "Skybox" } else { "FlatBG" };
+            format!("{app_title} {ver} — 3D Workspace [{proj} | {sky}]")
+        }
+    }
+}
+
+/// Builds the default editor [`ActionMap`] bindings (non-conflicting with Unity `Q/W/E/R/F/F2`).
 #[must_use]
 pub fn default_editor_actions() -> ActionMap {
     let mut actions = ActionMap::new();
-    actions.bind(ACTION_TOGGLE_WORKSPACE, InputBinding::Key(KeyCode::F2));
     actions.bind(ACTION_SAVE_SCENE, InputBinding::Key(KeyCode::F5));
     actions.bind(ACTION_LOAD_SCENE, InputBinding::Key(KeyCode::F9));
     actions.bind(ACTION_JUMP_2D, InputBinding::Key(KeyCode::Space));
@@ -182,7 +237,6 @@ pub fn default_editor_actions() -> ActionMap {
     actions.bind(ACTION_EXIT, InputBinding::Key(KeyCode::Escape));
     actions.bind(ACTION_TOGGLE_PIXEL_PERFECT, InputBinding::Key(KeyCode::P));
     actions.bind(ACTION_TOGGLE_PROJECTION_3D, InputBinding::Key(KeyCode::O));
-    actions.bind(ACTION_RESET_CAMERA, InputBinding::Key(KeyCode::R));
     actions
 }
 
@@ -777,10 +831,10 @@ impl EditorApp {
 
         info!(
             engine = self.info.name,
-            version = self.info.version,
+            version = crate::ui::theme::DISPLAY_VERSION,
             os = self.info.target_os,
             arch = self.info.target_arch,
-            "Starting RustForge Engine (Milestone 14 — Project Management)"
+            "Starting RustForge Engine (v1.1.0 Alpha)"
         );
         debug!(
             title = %self.options.config.app_title,
@@ -803,6 +857,11 @@ impl EditorApp {
             return Err(fatal_error);
         }
 
+        // Automatically persist dock layout on clean shutdown (only during interactive runs)
+        if self.options.max_frames.is_none() {
+            let _ = save_dock_layout(&handler.ui_state.dock_state, DEFAULT_LAYOUT_PATH);
+        }
+
         let elapsed_secs = handler
             .resources
             .get::<Time>()
@@ -810,12 +869,15 @@ impl EditorApp {
         let fps = handler.resources.get::<Time>().map_or(0.0, Time::fps);
         let stats_2d = handler.renderer_2d.as_ref().map(Renderer2D::last_stats);
         let stats_3d = handler.renderer_3d.as_ref().map(Renderer3D::last_stats);
+        let prof = handler.profiler.summary();
 
         info!(
             frames_rendered = handler.frames_rendered,
             fixed_ticks = handler.fixed_ticks,
             elapsed_secs = format_args!("{elapsed_secs:.3}"),
             avg_fps = format_args!("{fps:.1}"),
+            avg_frame_ms = format_args!("{:.2}", prof.avg_frame_ms),
+            one_percent_low_fps = format_args!("{:.1}", prof.one_percent_low_fps),
             scene = %handler.scene.name,
             entities = handler.scene.entity_count(),
             tilemap_tiles = handler.tilemap_2d.total_tile_count(),
@@ -911,11 +973,15 @@ struct WindowRunner {
     gpu_textures_2d: HashMap<AssetId, TextureHandle>,
     gpu_models_3d: HashMap<AssetId, CachedGpuModel3D>,
     history: UndoHistory,
+    profiler: FrameProfiler,
+    file_picker_rx: Option<Receiver<Option<PathBuf>>>,
+    pack_download_rx: Option<Receiver<DownloadEvent>>,
     renderer_2d: Option<Renderer2D>,
     renderer_3d: Option<Renderer3D>,
     builtin_assets: Option<BuiltinGpuAssets>,
     camera_2d: Camera2D,
     camera_3d: Camera3D,
+    saved_editor_camera_3d: Option<Camera3D>,
     lighting_3d: SceneLighting,
     tilemap_2d: Tilemap2D,
     tileset_sheet: SpriteSheet,
@@ -934,6 +1000,7 @@ struct WindowRunner {
     sim_elapsed: f32,
     frames_rendered: u64,
     fixed_ticks: u64,
+    last_window_title: String,
     fatal_error: Option<EditorError>,
 }
 
@@ -959,20 +1026,24 @@ impl WindowRunner {
         let width = options.config.window_width as f32;
         let height = options.config.window_height as f32;
         let camera_2d = Camera2D::new(width, height);
-        let mut camera_3d = Camera3D::default();
-        camera_3d.aspect_ratio = (width / height.max(1.0)).max(0.01);
+        let camera_3d = Camera3D {
+            aspect_ratio: (width / height.max(1.0)).max(0.01),
+            ..Camera3D::default()
+        };
 
         let default_sel_name = match active_workspace {
             WorkspaceMode::Mode2D => "Physics Slime",
             WorkspaceMode::Mode3D => "Forge Cube",
         };
-        let mut ui_state = EditorUiState::default();
-        ui_state.selected_entity = scene
-            .world
-            .query::<Name>()
-            .into_iter()
-            .find(|(_, n)| n.as_str() == default_sel_name)
-            .map(|(e, _)| e);
+        let mut ui_state = EditorUiState {
+            selected_entity: scene
+                .world
+                .query::<Name>()
+                .into_iter()
+                .find(|(_, n)| n.as_str() == default_sel_name)
+                .map(|(e, _)| e),
+            ..EditorUiState::default()
+        };
 
         if let Err(err) = ensure_default_sfx_files("assets/audio") {
             warn!("Could not generate default WAV SFX files: {err}");
@@ -995,8 +1066,24 @@ impl WindowRunner {
                 }
             });
         let active_scene_rel = project.manifest.settings.startup_scene.clone();
+        // Ensure default project always has a sample editable ForgeScript file
+        if project.list_script_files().is_empty() {
+            let _ = project.save_script(
+                "scripts/sample_oscillator.rf",
+                script_preset_source(ScriptPreset::Oscillator),
+            );
+        }
         asset_manager.scan_directory(&project.root_dir);
-        ui_state.discovered_projects = ProjectManager::discover_projects("projects");
+        ui_state.refresh_discovered_projects();
+        // Show the Unity/Godot-style Project Hub on interactive launch (bypass in --max-frames tests)
+        ui_state.show_project_hub = options.max_frames.is_none();
+        if let Some(first_script) = project.list_script_files().into_iter().next() {
+            if let Ok(src) = project.load_script(&first_script) {
+                ui_state.active_script_path = Some(first_script);
+                ui_state.script_editor_buffer = src;
+                ui_state.script_editor_dirty = false;
+            }
+        }
 
         let mut runner = Self {
             options,
@@ -1011,11 +1098,15 @@ impl WindowRunner {
             gpu_textures_2d: HashMap::new(),
             gpu_models_3d: HashMap::new(),
             history: UndoHistory::default(),
+            profiler: FrameProfiler::default(),
+            file_picker_rx: None,
+            pack_download_rx: None,
             renderer_2d: None,
             renderer_3d: None,
             builtin_assets: None,
             camera_2d,
             camera_3d,
+            saved_editor_camera_3d: None,
             lighting_3d: SceneLighting::default(),
             tilemap_2d,
             tileset_sheet,
@@ -1034,6 +1125,7 @@ impl WindowRunner {
             sim_elapsed: 0.0,
             frames_rendered: 0,
             fixed_ticks: 0,
+            last_window_title: String::new(),
             fatal_error: None,
         };
         runner.rebuild_2d_physics_world();
@@ -1148,49 +1240,29 @@ impl WindowRunner {
     }
 
     fn formatted_window_title(&self) -> String {
-        match self.active_workspace {
-            WorkspaceMode::Mode2D => {
-                let light = if self.lighting_2d_enabled {
-                    "Lit"
-                } else {
-                    "Unlit"
-                };
-                let snap = if self.camera_2d.pixel_perfect {
-                    " | Pixel-Perfect"
-                } else {
-                    ""
-                };
-                format!(
-                    "{} v{} — 2D Workspace [{light}{snap}] (Space: Jump | L: Light | F5/F9: Save/Load | F2: 3D)",
-                    self.options.config.app_title, self.info.version
-                )
-            }
-            WorkspaceMode::Mode3D => {
-                let proj = if self.camera_3d.is_orthographic() {
-                    "Ortho"
-                } else {
-                    "Persp"
-                };
-                let sky = if self
-                    .renderer_3d
-                    .as_ref()
-                    .map_or(true, Renderer3D::skybox_enabled)
-                {
-                    "Skybox"
-                } else {
-                    "FlatBG"
-                };
-                format!(
-                    "{} v{} — 3D Workspace [{proj} | {sky}] (Space: Bounce 3D | B: Skybox | F5/F9: Save/Load | F2: 2D)",
-                    self.options.config.app_title, self.info.version
-                )
-            }
-        }
+        format_editor_window_title(
+            &self.options.config.app_title,
+            self.active_workspace,
+            self.ui_state.show_project_hub,
+            self.ui_state.script_editor_active,
+            self.ui_state.active_script_path.as_deref(),
+            self.ui_state.script_editor_dirty,
+            self.lighting_2d_enabled,
+            self.camera_2d.pixel_perfect,
+            self.camera_3d.is_orthographic(),
+            self.renderer_3d
+                .as_ref()
+                .is_none_or(Renderer3D::skybox_enabled),
+        )
     }
 
-    fn update_window_title(&self) {
-        if let Some(window) = self.window.as_ref() {
-            window.set_title(&self.formatted_window_title());
+    fn update_window_title(&mut self) {
+        let title = self.formatted_window_title();
+        if title != self.last_window_title {
+            if let Some(window) = self.window.as_ref() {
+                window.set_title(&title);
+            }
+            self.last_window_title = title;
         }
     }
 
@@ -1214,14 +1286,6 @@ impl WindowRunner {
             workspace = %self.active_workspace,
             "Switched active workspace mode"
         );
-    }
-
-    fn toggle_workspace_mode(&mut self) {
-        let next = match self.active_workspace {
-            WorkspaceMode::Mode2D => WorkspaceMode::Mode3D,
-            WorkspaceMode::Mode3D => WorkspaceMode::Mode2D,
-        };
-        self.set_workspace_mode(next);
     }
 
     fn init_renderers_and_scenes(&mut self, gpu: &GpuContext<'static>) {
@@ -1394,7 +1458,7 @@ impl WindowRunner {
     }
 
     fn hydrate_runtime_scene(&mut self, gpu: &GpuContext<'static>) {
-        if let Some(mut rt_scene) = self.runtime.scene_mut().map(|s| std::mem::take(s)) {
+        if let Some(mut rt_scene) = self.runtime.scene_mut().map(std::mem::take) {
             self.hydrate_scene_entities(&mut rt_scene, gpu);
             if let Some(slot) = self.runtime.scene_mut() {
                 *slot = rt_scene;
@@ -1587,14 +1651,24 @@ impl WindowRunner {
                 let texture = match desc.texture_asset.as_deref() {
                     Some(BACKDROP_TEXTURE_TOKEN) => assets.backdrop_2d,
                     Some(DEFAULT_SPRITE_SHEET_PATH) => assets.sheet_2d,
-                    Some(custom_path) => renderer_2d
-                        .load_texture_from_file(
-                            gpu.device(),
-                            gpu.queue(),
-                            custom_path,
-                            TextureFilter::Nearest,
-                        )
-                        .unwrap_or(assets.white_2d),
+                    Some(custom_path) => {
+                        let asset_id = AssetId::from_path(custom_path);
+                        if let Some(&cached_tex) = self.gpu_textures_2d.get(&asset_id) {
+                            cached_tex
+                        } else if let Ok(img) = self.asset_manager.load_texture(custom_path) {
+                            let handle = renderer_2d.create_texture(
+                                gpu.device(),
+                                gpu.queue(),
+                                &img,
+                                TextureFilter::Nearest,
+                                Some(custom_path),
+                            );
+                            self.gpu_textures_2d.insert(asset_id, handle);
+                            handle
+                        } else {
+                            assets.white_2d
+                        }
+                    }
                     None => assets.white_2d,
                 };
                 let sprite = Sprite::new(texture, desc.size)
@@ -1649,13 +1723,21 @@ impl WindowRunner {
                     .is_some_and(|n| n.as_str() == "Forge Cube");
                 let ambient_strength = if is_light_marker { 3.5 } else { 1.0 };
                 let albedo_texture = is_hero_cube.then_some(assets.pbr_panel_tex_3d);
-                let material = renderer_3d.create_material(Material3D {
+                let material_def = Material3D {
                     base_color: desc.base_color,
                     roughness: desc.roughness,
                     metallic: desc.metallic,
                     ambient_strength,
                     albedo_texture,
-                });
+                };
+                // Reuse existing GPU material slot in-place to avoid material leaks during Inspector drags
+                let material = self
+                    .scene
+                    .world
+                    .get_component::<MeshRenderer3D>(entity)
+                    .map(|existing| existing.material)
+                    .filter(|&handle| renderer_3d.update_material(handle, material_def))
+                    .unwrap_or_else(|| renderer_3d.create_material(material_def));
                 let mut renderer_comp = MeshRenderer3D::new(mesh, material);
                 renderer_comp.visible = desc.visible;
                 self.scene.world.insert_component(entity, renderer_comp);
@@ -1722,6 +1804,7 @@ impl WindowRunner {
         if self.runtime.state() == RuntimeState::Running {
             return;
         }
+        self.saved_editor_camera_3d = Some(self.camera_3d);
 
         let sel_name = self.selected_entity_name();
         match self
@@ -1736,6 +1819,7 @@ impl WindowRunner {
                     self.hydrate_runtime_scene(&gpu);
                     self.gpu = Some(gpu);
                 }
+                let _script_errs = self.runtime.load_project_scripts(&self.project.root_dir);
                 self.sim_elapsed = 0.0;
                 self.ui_state.sim_state = SimulationState::Playing;
 
@@ -1784,6 +1868,9 @@ impl WindowRunner {
         self.audio.stop_all();
         self.ui_state.sim_state = SimulationState::Editing;
         self.sim_elapsed = 0.0;
+        if let Some(prev_cam) = self.saved_editor_camera_3d.take() {
+            self.camera_3d = prev_cam;
+        }
         self.scene.update_global_transforms();
 
         if let Some((_, sel_name)) = restored {
@@ -2070,12 +2157,40 @@ impl WindowRunner {
             skybox_3d_enabled: self
                 .renderer_3d
                 .as_ref()
-                .map_or(true, Renderer3D::skybox_enabled),
+                .is_none_or(Renderer3D::skybox_enabled),
+            shadows_3d_enabled: self
+                .renderer_3d
+                .as_ref()
+                .is_none_or(Renderer3D::shadows_enabled),
             audio_available: self.audio.is_available(),
             audio_muted: self.audio.is_muted(),
             audio_volume: self.audio.master_volume(),
             project_name: self.project.manifest.name.clone(),
             active_scene_rel: self.active_scene_rel.clone(),
+            gpu_3d_meshes: self.renderer_3d.as_ref().map_or(0, Renderer3D::mesh_count),
+            gpu_3d_materials: self.renderer_3d.as_ref().map_or(0, Renderer3D::material_count),
+            gpu_3d_textures: self.renderer_3d.as_ref().map_or(0, Renderer3D::texture_count),
+            gpu_2d_textures_cached: self.gpu_textures_2d.len(),
+            audio_clips_cached: self.audio.loaded_clip_count(),
+        }
+    }
+
+    fn import_asset_from_path(&mut self, source_path: &Path) {
+        match self.asset_manager.import_file(source_path, Path::new("assets")) {
+            Ok(asset_ref) => {
+                let msg = format!("Imported {} -> {}", asset_ref.kind.label(), asset_ref.path);
+                info!(path = %asset_ref.path, id = %asset_ref.id, "Imported asset into project");
+                self.ui_state.import_status = Some((true, msg));
+                self.ui_state.selected_asset = Some(PathBuf::from(&asset_ref.path));
+                self.ui_state.set_asset_dir(
+                    Path::new("assets").join(asset_ref.kind.default_subdir()),
+                );
+            }
+            Err(err) => {
+                let msg = format!("Import failed: {err}");
+                error!("{msg}");
+                self.ui_state.import_status = Some((false, msg));
+            }
         }
     }
 
@@ -2156,21 +2271,13 @@ impl WindowRunner {
                     self.spawn_sprite_from_texture(&path, position);
                 }
                 EditorAction::ImportAssetFile(source_path) => {
-                    match self.asset_manager.import_file(&source_path, Path::new("assets")) {
-                        Ok(asset_ref) => {
-                            let msg = format!("Imported {} -> {}", asset_ref.kind.label(), asset_ref.path);
-                            info!(path = %asset_ref.path, id = %asset_ref.id, "Imported asset into project");
-                            self.ui_state.import_status = Some((true, msg));
-                            self.ui_state.selected_asset = Some(std::path::PathBuf::from(&asset_ref.path));
-                            self.ui_state.set_asset_dir(
-                                Path::new("assets").join(asset_ref.kind.default_subdir()),
-                            );
-                        }
-                        Err(err) => {
-                            let msg = format!("Import failed: {err}");
-                            error!("{msg}");
-                            self.ui_state.import_status = Some((false, msg));
-                        }
+                    self.import_asset_from_path(&source_path);
+                }
+                EditorAction::OpenNativeFilePicker => {
+                    if self.file_picker_rx.is_none() {
+                        self.file_picker_rx = Some(spawn_asset_file_picker());
+                        self.ui_state.file_picker_active = true;
+                        info!("Opened native Windows File Explorer asset picker");
                     }
                 }
                 EditorAction::GenerateSampleTexture(file_name) => {
@@ -2281,6 +2388,24 @@ impl WindowRunner {
                                 .world
                                 .insert_component(entity, AudioSourceComponent::default());
                         }
+                        "script" => {
+                            let default_script = self
+                                .project
+                                .list_script_files()
+                                .into_iter()
+                                .next()
+                                .unwrap_or_else(|| {
+                                    let rel = "scripts/behavior.rf".to_owned();
+                                    let _ = self.project.save_script(
+                                        &rel,
+                                        script_preset_source(ScriptPreset::Empty),
+                                    );
+                                    rel
+                                });
+                            self.scene
+                                .world
+                                .insert_component(entity, ScriptComponent::new(default_script));
+                        }
                         _ => {}
                     }
                     self.sync_entity_gpu(entity);
@@ -2305,6 +2430,11 @@ impl WindowRunner {
                             self.scene
                                 .world
                                 .remove_component::<AudioSourceComponent>(entity);
+                        }
+                        "script" => {
+                            self.scene
+                                .world
+                                .remove_component::<ScriptComponent>(entity);
                         }
                         _ => {}
                     }
@@ -2353,6 +2483,13 @@ impl WindowRunner {
                         r3d.set_skybox_enabled(next);
                     }
                     self.update_window_title();
+                }
+                EditorAction::ToggleShadows3D => {
+                    if let Some(r3d) = self.renderer_3d.as_mut() {
+                        let next = !r3d.shadows_enabled();
+                        r3d.set_shadows_enabled(next);
+                        info!(shadows_3d = next, "Toggled 3D directional PCF shadows");
+                    }
                 }
                 EditorAction::TriggerPhysicsImpulse => {
                     self.ui_state.sim_state = SimulationState::Playing;
@@ -2409,8 +2546,7 @@ impl WindowRunner {
                             self.load_scene_from_path(&startup_path);
                             self.set_workspace_mode(default_workspace);
                             self.asset_manager.scan_directory(&self.project.root_dir);
-                            self.ui_state.discovered_projects =
-                                ProjectManager::discover_projects("projects");
+                            self.ui_state.mark_project_opened(&self.project.root_dir);
                             self.ui_state.show_new_project_modal = false;
                             self.ui_state.project_status = Some((
                                 true,
@@ -2434,13 +2570,29 @@ impl WindowRunner {
                             let startup = opened.manifest.settings.startup_scene.clone();
                             let startup_path = opened.resolve_scene_path(&startup);
                             let pref_ws = opened.manifest.settings.default_workspace;
+                            let first_script = opened.list_script_files().into_iter().next();
+                            let first_src = first_script
+                                .as_deref()
+                                .and_then(|rel| opened.load_script(rel).ok());
                             self.project = opened;
                             self.active_scene_rel = startup;
                             self.history.clear();
                             self.load_scene_from_path(&startup_path);
                             self.set_workspace_mode(pref_ws);
                             self.asset_manager.scan_directory(&self.project.root_dir);
+                            self.ui_state.mark_project_opened(&self.project.root_dir);
                             self.ui_state.show_open_project_modal = false;
+                            self.ui_state.show_project_hub = false;
+                            self.ui_state.script_editor_active = false;
+                            self.ui_state.script_workspace.clear_tabs();
+                            if let (Some(rel), Some(src)) = (&first_script, &first_src) {
+                                self.ui_state
+                                    .script_workspace
+                                    .open_or_focus_tab(rel, src.clone());
+                            }
+                            self.ui_state.active_script_path = first_script;
+                            self.ui_state.script_editor_buffer = first_src.unwrap_or_default();
+                            self.ui_state.script_editor_dirty = false;
                             self.ui_state.project_status = Some((
                                 true,
                                 format!("Opened project '{}'", self.project.manifest.name),
@@ -2452,6 +2604,60 @@ impl WindowRunner {
                             self.ui_state.project_status = Some((false, msg));
                         }
                     }
+                }
+                EditorAction::DeleteProjectDir(dir) => {
+                    let deleting_active = dir.to_string_lossy().replace('\\', "/")
+                        == self.project.root_dir.to_string_lossy().replace('\\', "/");
+                    if deleting_active && self.runtime.is_active() {
+                        self.stop_play_mode();
+                    }
+                    match ProjectManager::delete_project(&dir) {
+                        Ok(()) => {
+                            self.ui_state.remove_recent_project(&dir);
+                            if deleting_active {
+                                // Switch cleanly to another existing project or recreate default_project
+                                if let Some(first) = self.ui_state.discovered_projects.first() {
+                                    let fallback_dir = first.root_dir.clone();
+                                    if let Ok(opened) = ProjectManager::open_project(&fallback_dir) {
+                                        let startup =
+                                            opened.manifest.settings.startup_scene.clone();
+                                        let startup_path = opened.resolve_scene_path(&startup);
+                                        self.project = opened;
+                                        self.active_scene_rel = startup;
+                                        self.load_scene_from_path(&startup_path);
+                                    }
+                                } else {
+                                    let starter =
+                                        create_default_editor_scene(self.active_workspace);
+                                    if let Ok(def_proj) = ProjectManager::ensure_default_project(
+                                        "projects",
+                                        self.active_workspace,
+                                        &starter,
+                                    ) {
+                                        self.project = def_proj;
+                                        self.active_scene_rel = self
+                                            .project
+                                            .manifest
+                                            .settings
+                                            .startup_scene
+                                            .clone();
+                                        self.ui_state.refresh_discovered_projects();
+                                    }
+                                }
+                            }
+                            let msg = format!("Deleted project '{}'", dir.display());
+                            info!("{msg}");
+                            self.ui_state.project_status = Some((true, msg));
+                        }
+                        Err(err) => {
+                            let msg = format!("Failed to delete project: {err}");
+                            error!("{msg}");
+                            self.ui_state.project_status = Some((false, msg));
+                        }
+                    }
+                }
+                EditorAction::OpenFolderInExplorer(dir) => {
+                    open_directory_in_file_manager(&dir);
                 }
                 EditorAction::SaveProject => {
                     let scene_res = self
@@ -2467,8 +2673,7 @@ impl WindowRunner {
                             );
                             info!("{msg}");
                             self.ui_state.project_status = Some((true, msg));
-                            self.ui_state.discovered_projects =
-                                ProjectManager::discover_projects("projects");
+                            self.ui_state.refresh_discovered_projects();
                         }
                         (Err(e), _) | (_, Err(e)) => {
                             let msg = format!("Failed to save project: {e}");
@@ -2511,11 +2716,324 @@ impl WindowRunner {
                     self.ui_state.project_status =
                         Some((true, format!("Opened scene '{rel_path}'")));
                 }
+                EditorAction::ExportProjectBuild => {
+                    // Save latest scene & manifest before exporting so the bundle is up to date
+                    let _ = self.project.save_scene(&self.active_scene_rel, &self.scene);
+                    let _ = self.project.save();
+                    let report = ExportPipeline::export_project(
+                        &self.project,
+                        &ExportOptions::default(),
+                    );
+                    if report.success {
+                        let _ = self.audio.play_file("assets/audio/chime.wav", 0.7, false);
+                    }
+                    self.ui_state.last_export_report = Some(report);
+                }
+                EditorAction::CreateProjectFromTemplate {
+                    name,
+                    author,
+                    template,
+                } => {
+                    if self.runtime.is_active() {
+                        self.stop_play_mode();
+                    }
+                    match ProjectManager::create_project_from_template(
+                        "projects",
+                        &name,
+                        &author,
+                        template,
+                    ) {
+                        Ok(new_proj) => {
+                            let startup = new_proj.manifest.settings.startup_scene.clone();
+                            let startup_path = new_proj.resolve_scene_path(&startup);
+                            let pref_ws = new_proj.manifest.settings.default_workspace;
+                            let first_script = new_proj.list_script_files().into_iter().next();
+                            let first_src = first_script
+                                .as_deref()
+                                .and_then(|rel| new_proj.load_script(rel).ok());
+
+                            self.project = new_proj;
+                            self.active_scene_rel = startup;
+                            self.history.clear();
+                            self.load_scene_from_path(&startup_path);
+                            self.set_workspace_mode(pref_ws);
+                            self.asset_manager.scan_directory(&self.project.root_dir);
+                            self.ui_state.mark_project_opened(&self.project.root_dir);
+                            self.ui_state.show_project_hub = false;
+                            self.ui_state.show_new_project_modal = false;
+                            self.ui_state.script_editor_active = false;
+                            self.ui_state.script_workspace.clear_tabs();
+                            if let (Some(rel), Some(src)) = (&first_script, &first_src) {
+                                self.ui_state
+                                    .script_workspace
+                                    .open_or_focus_tab(rel, src.clone());
+                            }
+                            self.ui_state.active_script_path = first_script;
+                            self.ui_state.script_editor_buffer = first_src.unwrap_or_default();
+                            self.ui_state.script_editor_dirty = false;
+                            self.ui_state.new_project_name.clear();
+                            self.ui_state.project_status = Some((
+                                true,
+                                format!(
+                                    "Created '{}' from {} template",
+                                    self.project.manifest.name,
+                                    template.title()
+                                ),
+                            ));
+                            let _ = self.audio.play_file("assets/audio/chime.wav", 0.65, false);
+                        }
+                        Err(err) => {
+                            let msg = format!("Could not create template project: {err}");
+                            error!("{msg}");
+                            self.ui_state.project_status = Some((false, msg));
+                        }
+                    }
+                }
+                EditorAction::OpenScriptInEditor(rel_path) => {
+                    let full = self.project.root_dir.join(&rel_path);
+                    let load_res = self
+                        .project
+                        .load_script(&rel_path)
+                        .or_else(|_| std::fs::read_to_string(&full).map_err(|e| rustforge_project::ProjectError::Io { path: full, source: e }));
+                    match load_res {
+                        Ok(src) => {
+                            if let Some(target_line) = self.ui_state.script_jump_to_line.take() {
+                                self.ui_state.script_workspace.open_at_line(
+                                    &rel_path,
+                                    src.clone(),
+                                    target_line,
+                                    1,
+                                );
+                            } else {
+                                self.ui_state
+                                    .script_workspace
+                                    .open_or_focus_tab(&rel_path, src.clone());
+                            }
+                            self.ui_state.active_script_path = Some(rel_path.clone());
+                            self.ui_state.script_editor_buffer = src;
+                            self.ui_state.script_editor_dirty = false;
+                            self.ui_state.script_editor_active = true;
+                            info!(script = %rel_path, "Opened script in built-in Code Editor");
+                        }
+                        Err(err) => {
+                            warn!(script = %rel_path, "Could not open script: {err}");
+                        }
+                    }
+                }
+                EditorAction::SaveScriptFile { rel_path, source } => {
+                    let save_res = if rel_path.starts_with("scripts/") {
+                        self.project
+                            .save_script(&rel_path, &source)
+                            .map_err(|e| e.to_string())
+                    } else {
+                        let full = self.project.root_dir.join(&rel_path);
+                        std::fs::write(&full, &source).map_err(|e| e.to_string())
+                    };
+                    match save_res {
+                        Ok(()) => {
+                            self.ui_state.script_editor_dirty = false;
+                            self.ui_state.script_workspace.mark_saved(&rel_path);
+                            let _ = self.audio.play_file("assets/audio/chime.wav", 0.5, false);
+                            info!(script = %rel_path, "Saved file from Code Editor");
+                        }
+                        Err(err) => {
+                            error!(script = %rel_path, "Failed to save file: {err}");
+                            self.ui_state
+                                .script_workspace
+                                .push_output(format!("[Error] Save failed ({rel_path}): {err}"));
+                        }
+                    }
+                }
+                EditorAction::CreateScriptFile {
+                    name,
+                    preset,
+                    attach_to,
+                } => {
+                    let slug = sanitize_slug(name.trim_end_matches(".rf"));
+                    if !slug.is_empty() {
+                        let rel_path = format!("scripts/{slug}.rf");
+                        let source = script_preset_source(preset).to_owned();
+                        match self.project.save_script(&rel_path, &source) {
+                            Ok(()) => {
+                                if let Some(entity) = attach_to {
+                                    if self.scene.world.is_alive(entity) {
+                                        self.record_undo("Attach New Script");
+                                        self.scene.world.insert_component(
+                                            entity,
+                                            ScriptComponent::new(&rel_path),
+                                        );
+                                    }
+                                }
+                                self.ui_state
+                                    .script_workspace
+                                    .open_or_focus_tab(&rel_path, source.clone());
+                                self.ui_state.script_workspace.invalidate_file_cache();
+                                self.ui_state.script_workspace.push_output(format!(
+                                    "[Created] {rel_path} ({})",
+                                    preset.label()
+                                ));
+                                self.ui_state.active_script_path = Some(rel_path.clone());
+                                self.ui_state.script_editor_buffer = source;
+                                self.ui_state.script_editor_dirty = false;
+                                self.ui_state.new_script_name.clear();
+                                self.ui_state.script_editor_active = true;
+                                info!(script = %rel_path, preset = preset.label(), "Created ForgeScript file");
+                            }
+                            Err(err) => {
+                                error!(script = %rel_path, "Failed to create script: {err}");
+                            }
+                        }
+                    }
+                }
+                EditorAction::FocusSelectedEntity => {
+                    if let Some(sel) = self.ui_state.selected_entity {
+                        let active_scene = self.runtime.scene().unwrap_or(&self.scene);
+                        if let Some(global) = active_scene.world.world_transform_of(sel) {
+                            match self.active_workspace {
+                                WorkspaceMode::Mode2D => {
+                                    self.camera_2d.position =
+                                        Vec2::new(global.translation.x, global.translation.y);
+                                    info!(entity = sel.id(), "Focused 2D camera on selected entity (F)");
+                                }
+                                WorkspaceMode::Mode3D => {
+                                    self.camera_3d.target = global.translation;
+                                    let scale = global
+                                        .scale
+                                        .x
+                                        .abs()
+                                        .max(global.scale.y.abs())
+                                        .max(global.scale.z.abs())
+                                        .max(0.5);
+                                    self.camera_3d.distance = (scale * 4.5).clamp(2.5, 18.0);
+                                    info!(entity = sel.id(), "Focused 3D camera on selected entity (F)");
+                                }
+                            }
+                        }
+                    }
+                }
+                EditorAction::ResetLayout => {
+                    self.ui_state.dock_state = default_unity_dock_state();
+                    self.ui_state.layout_dirty = false;
+                    let _ = save_dock_layout(&self.ui_state.dock_state, DEFAULT_LAYOUT_PATH);
+                    info!("Reset editor dock layout to Unity default");
+                }
+                EditorAction::DownloadStarterPacks => {
+                    if self.pack_download_rx.is_none() {
+                        self.ui_state.pack_download.in_progress = true;
+                        self.ui_state.pack_download.completed_files = 0;
+                        self.ui_state.pack_download.total_files = total_starter_file_count();
+                        self.ui_state.pack_download.bytes_downloaded = 0;
+                        self.ui_state.pack_download.current_file = "Connecting to GitHub...".to_owned();
+                        self.ui_state.pack_download.last_error = None;
+                        self.ui_state.pack_download.last_success = None;
+                        self.pack_download_rx = Some(spawn_starter_packs_download(
+                            PathBuf::from("."),
+                            OFFICIAL_ASSETS_BASE_URL.to_owned(),
+                        ));
+                        info!("Started online Starter Assets download from GitHub");
+                    }
+                }
+                EditorAction::ResetStarterPacks => {
+                    if let Err(err) = reset_starter_packs_manifest(Path::new(".")) {
+                        error!("{err}");
+                        self.ui_state.pack_download.last_error = Some(err);
+                    } else {
+                        self.ui_state.starter_packs = StarterPacksStatus::scan(Path::new("."));
+                        self.ui_state.pack_download.last_success = None;
+                        self.ui_state.pack_download.last_error = None;
+                        info!("Reset local Starter Assets manifest status");
+                    }
+                }
+                EditorAction::ResetProfiler => {
+                    self.profiler.clear();
+                    info!("Cleared Performance Profiler sample history");
+                }
             }
         }
     }
 
     fn process_frame_core(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        // Poll non-blocking native OS File Explorer picker if open
+        if let Some(rx) = self.file_picker_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Some(chosen_path)) => {
+                    self.file_picker_rx = None;
+                    self.ui_state.file_picker_active = false;
+                    self.ui_state.import_source_path = chosen_path.to_string_lossy().into_owned();
+                    self.import_asset_from_path(&chosen_path);
+                }
+                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.file_picker_rx = None;
+                    self.ui_state.file_picker_active = false;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        // Poll non-blocking online Starter Assets downloader events
+        if let Some(rx) = self.pack_download_rx.as_ref() {
+            let mut finished = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(DownloadEvent::DownloadingFile {
+                        completed_files,
+                        total_files,
+                        rel_path,
+                    }) => {
+                        self.ui_state.pack_download.completed_files = completed_files;
+                        self.ui_state.pack_download.total_files = total_files;
+                        self.ui_state.pack_download.current_file = rel_path;
+                    }
+                    Ok(DownloadEvent::FileCompleted {
+                        completed_files,
+                        total_files,
+                        rel_path,
+                        bytes,
+                    }) => {
+                        self.ui_state.pack_download.completed_files = completed_files;
+                        self.ui_state.pack_download.total_files = total_files;
+                        self.ui_state.pack_download.current_file = rel_path;
+                        self.ui_state.pack_download.bytes_downloaded += bytes;
+                    }
+                    Ok(DownloadEvent::FinishedOk {
+                        total_files,
+                        total_bytes,
+                    }) => {
+                        self.ui_state.pack_download.in_progress = false;
+                        self.ui_state.pack_download.completed_files = total_files;
+                        self.ui_state.pack_download.total_files = total_files;
+                        self.ui_state.pack_download.bytes_downloaded = total_bytes;
+                        self.ui_state.pack_download.last_error = None;
+                        self.ui_state.pack_download.last_success = Some(format!(
+                            "Starter Assets terpasang ({total_files} file, {:.1} KB) dari GitHub.",
+                            total_bytes as f64 / 1024.0
+                        ));
+                        self.ui_state.starter_packs = StarterPacksStatus::scan(Path::new("."));
+                        self.asset_manager.scan_directory("assets");
+                        self.ui_state.refresh_asset_entries();
+                        finished = true;
+                        break;
+                    }
+                    Ok(DownloadEvent::Failed { error }) => {
+                        self.ui_state.pack_download.in_progress = false;
+                        self.ui_state.pack_download.last_error = Some(error);
+                        self.ui_state.starter_packs = StarterPacksStatus::scan(Path::new("."));
+                        finished = true;
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.ui_state.pack_download.in_progress = false;
+                        finished = true;
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                }
+            }
+            if finished {
+                self.pack_download_rx = None;
+            }
+        }
+
         let dt = if let Some(time) = self.resources.get_mut::<Time>() {
             time.tick();
             while time.consume_fixed_step() {}
@@ -2531,7 +3049,6 @@ impl WindowRunner {
 
         let (
             should_exit,
-            should_toggle,
             should_save,
             should_load,
             should_jump_2d,
@@ -2539,7 +3056,8 @@ impl WindowRunner {
             toggle_skybox_3d,
             toggle_pp,
             toggle_proj_3d,
-            reset_cam,
+            rmb_down,
+            lmb_pan_delta,
             wasd_x,
             wasd_y,
             arrow_x,
@@ -2553,35 +3071,44 @@ impl WindowRunner {
             self.resources.get::<ActionMap>(),
             self.resources.get::<InputState>(),
         ) {
-            (Some(actions), Some(input)) => (
-                actions.is_action_just_pressed(ACTION_EXIT, input),
-                actions.is_action_just_pressed(ACTION_TOGGLE_WORKSPACE, input),
-                actions.is_action_just_pressed(ACTION_SAVE_SCENE, input),
-                actions.is_action_just_pressed(ACTION_LOAD_SCENE, input),
-                actions.is_action_just_pressed(ACTION_JUMP_2D, input),
-                actions.is_action_just_pressed(ACTION_TOGGLE_LIGHTING_2D, input),
-                actions.is_action_just_pressed(ACTION_TOGGLE_SKYBOX_3D, input),
-                actions.is_action_just_pressed(ACTION_TOGGLE_PIXEL_PERFECT, input),
-                actions.is_action_just_pressed(ACTION_TOGGLE_PROJECTION_3D, input),
-                actions.is_action_just_pressed(ACTION_RESET_CAMERA, input),
-                input.key_axis(KeyCode::A, KeyCode::D),
-                input.key_axis(KeyCode::S, KeyCode::W),
-                input.key_axis(KeyCode::ArrowLeft, KeyCode::ArrowRight),
-                input.key_axis(KeyCode::ArrowDown, KeyCode::ArrowUp),
-                input.key_axis(KeyCode::Q, KeyCode::E),
-                input.key_axis(KeyCode::Minus, KeyCode::Equal),
-                input.scroll_delta().y,
-                if input.is_mouse_down(MouseButton::Right) {
+            (Some(actions), Some(input)) => {
+                let rmb = input.is_mouse_down(MouseButton::Right);
+                let lmb_pan = if self.ui_state.active_tool == EditorTool::Pan
+                    && input.is_mouse_down(MouseButton::Left)
+                    && self.ui_state.viewport_hovered
+                    && self.ui_state.gizmo_drag.is_none()
+                    && self.ui_state.dragging_asset.is_none()
+                {
                     input.mouse_delta()
                 } else {
                     Vec2::ZERO
-                },
-                if input.is_mouse_down(MouseButton::Middle) {
-                    input.mouse_delta()
-                } else {
-                    Vec2::ZERO
-                },
-            ),
+                };
+                (
+                    actions.is_action_just_pressed(ACTION_EXIT, input),
+                    actions.is_action_just_pressed(ACTION_SAVE_SCENE, input),
+                    actions.is_action_just_pressed(ACTION_LOAD_SCENE, input),
+                    actions.is_action_just_pressed(ACTION_JUMP_2D, input),
+                    actions.is_action_just_pressed(ACTION_TOGGLE_LIGHTING_2D, input),
+                    actions.is_action_just_pressed(ACTION_TOGGLE_SKYBOX_3D, input),
+                    actions.is_action_just_pressed(ACTION_TOGGLE_PIXEL_PERFECT, input),
+                    actions.is_action_just_pressed(ACTION_TOGGLE_PROJECTION_3D, input),
+                    rmb,
+                    lmb_pan,
+                    input.key_axis(KeyCode::A, KeyCode::D),
+                    input.key_axis(KeyCode::S, KeyCode::W),
+                    input.key_axis(KeyCode::ArrowLeft, KeyCode::ArrowRight),
+                    input.key_axis(KeyCode::ArrowDown, KeyCode::ArrowUp),
+                    input.key_axis(KeyCode::Q, KeyCode::E),
+                    input.key_axis(KeyCode::Minus, KeyCode::Equal),
+                    input.scroll_delta().y,
+                    if rmb { input.mouse_delta() } else { Vec2::ZERO },
+                    if input.is_mouse_down(MouseButton::Middle) {
+                        input.mouse_delta()
+                    } else {
+                        Vec2::ZERO
+                    },
+                )
+            }
             _ => (
                 false,
                 false,
@@ -2592,7 +3119,7 @@ impl WindowRunner {
                 false,
                 false,
                 false,
-                false,
+                Vec2::ZERO,
                 0.0,
                 0.0,
                 0.0,
@@ -2605,15 +3132,12 @@ impl WindowRunner {
             ),
         };
 
-        if should_exit {
+        if should_exit && !self.ui_state.script_editor_active && !self.ui_state.show_project_hub {
             info!("Exit action triggered (Esc); closing RustForge Engine window");
             event_loop.exit();
             return false;
         }
 
-        if should_toggle {
-            self.toggle_workspace_mode();
-        }
         if should_save {
             self.save_scene_to_default_path();
         }
@@ -2621,21 +3145,27 @@ impl WindowRunner {
             self.load_scene_from_default_path();
         }
 
+        // Camera WASD / QE movement ONLY while Right Mouse Button is held (Unity flythrough!)
+        let cam_wasd_x = if rmb_down { wasd_x } else { 0.0 };
+        let cam_wasd_y = if rmb_down { wasd_y } else { 0.0 };
+        let cam_qe = if rmb_down { qe_axis } else { 0.0 };
+        let pan_drag_delta = middle_drag_delta + lmb_pan_delta;
+
         match self.active_workspace {
             WorkspaceMode::Mode2D => {
                 let pan_dir = Vec2::new(
-                    (wasd_x + arrow_x).clamp(-1.0, 1.0),
-                    (wasd_y + arrow_y).clamp(-1.0, 1.0),
+                    (cam_wasd_x + arrow_x).clamp(-1.0, 1.0),
+                    (cam_wasd_y + arrow_y).clamp(-1.0, 1.0),
                 );
                 if pan_dir.length_squared() > 0.0 {
                     let speed = 320.0 / self.camera_2d.zoom.max(0.25);
                     self.camera_2d.pan(pan_dir.normalize() * speed * dt);
                 }
-                if middle_drag_delta.length_squared() > 0.0 {
+                if pan_drag_delta.length_squared() > 0.0 {
                     let inv_zoom = 1.0 / self.camera_2d.zoom.max(0.05);
                     self.camera_2d.pan(Vec2::new(
-                        -middle_drag_delta.x * inv_zoom,
-                        middle_drag_delta.y * inv_zoom,
+                        -pan_drag_delta.x * inv_zoom,
+                        pan_drag_delta.y * inv_zoom,
                     ));
                 }
                 let zoom_input = scroll_zoom * 0.15 + key_zoom * dt * 1.5;
@@ -2657,14 +3187,6 @@ impl WindowRunner {
                         "Toggled 2D dynamic lighting (L)"
                     );
                     self.update_window_title();
-                }
-                if reset_cam {
-                    self.camera_2d.position = Vec2::ZERO;
-                    self.camera_2d.set_zoom(1.0);
-                    if let Some(slime) = self.slime_entity {
-                        self.physics_2d.set_position(slime, SLIME_SPAWN_POS);
-                    }
-                    info!("Reset 2D camera and respawned Physics Slime (R)");
                 }
 
                 // Jump impulse on Space for the Rapier2D Slime (+ jump.wav SFX)!
@@ -2777,7 +3299,7 @@ impl WindowRunner {
                 }
             }
             WorkspaceMode::Mode3D => {
-                let mut d_yaw = -(arrow_x + qe_axis) * 1.5 * dt;
+                let mut d_yaw = -arrow_x * 1.5 * dt;
                 let mut d_pitch = arrow_y * 1.2 * dt;
                 if right_drag_delta.length_squared() > 0.0 {
                     d_yaw -= right_drag_delta.x * 0.006;
@@ -2787,16 +3309,21 @@ impl WindowRunner {
                     self.camera_3d.orbit(d_yaw, d_pitch);
                 }
 
-                if wasd_x.abs() > 0.0 || wasd_y.abs() > 0.0 {
+                // WASD moves camera ONLY while Right Mouse Button is held (Unity flythrough)
+                if cam_wasd_x.abs() > 0.0 || cam_wasd_y.abs() > 0.0 {
                     let pan_speed = (self.camera_3d.distance * 0.65).max(2.0);
                     self.camera_3d
-                        .pan_ground(wasd_x * pan_speed * dt, wasd_y * pan_speed * dt);
+                        .pan_ground(cam_wasd_x * pan_speed * dt, cam_wasd_y * pan_speed * dt);
                 }
-                if middle_drag_delta.length_squared() > 0.0 {
+                if cam_qe.abs() > 0.0 {
+                    let lift_speed = (self.camera_3d.distance * 0.55).max(1.8);
+                    self.camera_3d.target.y += cam_qe * lift_speed * dt;
+                }
+                if pan_drag_delta.length_squared() > 0.0 {
                     let pan_scale = (self.camera_3d.distance * 0.0018).max(0.004);
                     self.camera_3d.pan_ground(
-                        -middle_drag_delta.x * pan_scale,
-                        middle_drag_delta.y * pan_scale,
+                        -pan_drag_delta.x * pan_scale,
+                        pan_drag_delta.y * pan_scale,
                     );
                 }
 
@@ -2825,17 +3352,6 @@ impl WindowRunner {
 
                 if should_jump_2d {
                     self.trigger_physics_impulse(0.0);
-                }
-
-                if reset_cam {
-                    let aspect = self.camera_3d.aspect_ratio;
-                    self.camera_3d = Camera3D::default();
-                    self.camera_3d.aspect_ratio = aspect;
-                    if let Some(ball) = self.ball_3d_entity {
-                        self.physics_3d.set_position(ball, PHYSICS_BALL_3D_SPAWN);
-                    }
-                    self.update_window_title();
-                    info!("Reset 3D orbit camera and respawned 3D Physics Sphere (R)");
                 }
 
                 // Step isolated GameRuntime in 3D Play Mode (never mutates `self.scene`!)
@@ -2915,6 +3431,26 @@ impl WindowRunner {
             }
         }
 
+        // Step user ForgeScript (.rf) behaviors during Play Mode!
+        if self.runtime.is_running() {
+            let script_cmds = if let Some(input) = self.resources.get::<InputState>() {
+                self.runtime.step_scripts(dt, input)
+            } else {
+                Vec::new()
+            };
+            for cmd in script_cmds {
+                if let ScriptCommand::PlaySound { path, volume } = cmd {
+                    let proj_path = self.project.root_dir.join(&path);
+                    let target = if proj_path.exists() {
+                        proj_path
+                    } else {
+                        std::path::PathBuf::from(&path)
+                    };
+                    let _ = self.audio.play_file(&target, volume, false);
+                }
+            }
+        }
+
         // Propagate parent-child transforms into GlobalTransform on the active scene.
         let active_scene = self.runtime.scene_mut().unwrap_or(&mut self.scene);
         active_scene.update_global_transforms();
@@ -2973,6 +3509,9 @@ impl ApplicationHandler for WindowRunner {
                 self.camera_3d.set_viewport_size(width, height);
                 self.init_renderers_and_scenes(&gpu);
                 let egui_host = EguiHost::new(window.as_ref(), &gpu);
+                if let Some(scale) = self.options.ui_scale_override {
+                    egui_host.ctx.set_zoom_factor(scale);
+                }
                 if let Some(time) = self.resources.get_mut::<Time>() {
                     time.reset();
                 }
@@ -3062,12 +3601,16 @@ impl ApplicationHandler for WindowRunner {
                 window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
+                let frame_start = Instant::now();
+                let update_start = Instant::now();
                 if !self.process_frame_core(event_loop) {
                     self.end_frame_input();
                     return;
                 }
+                let update_ms = update_start.elapsed().as_secs_f32() * 1000.0;
 
                 // Step 1: Run native `egui` desktop UI layout and capture user interactions.
+                let ui_start = Instant::now();
                 let stats = self.build_viewport_stats();
                 let egui_output = if let (Some(window), Some(egui_host)) =
                     (self.window.as_ref(), self.egui.as_mut())
@@ -3083,6 +3626,7 @@ impl ApplicationHandler for WindowRunner {
                             &mut self.project,
                             &mut self.asset_manager,
                             &self.history,
+                            &self.profiler,
                             &self.camera_2d,
                             &self.camera_3d,
                             viewport_tex_id,
@@ -3106,6 +3650,17 @@ impl ApplicationHandler for WindowRunner {
 
                 // Step 2: Execute any queued UI actions (create/delete/edit/play/workspace/spawn).
                 self.execute_editor_actions(event_loop);
+                if self.ui_state.layout_dirty {
+                    self.ui_state.layout_dirty = false;
+                    if self.options.max_frames.is_none() {
+                        let _ = save_dock_layout(&self.ui_state.dock_state, DEFAULT_LAYOUT_PATH);
+                    }
+                }
+                // Keep OS window title bar synchronized with Hub / Script / 2D / 3D mode
+                self.update_window_title();
+                let ui_ms = ui_start.elapsed().as_secs_f32() * 1000.0;
+
+                let render_start = Instant::now();
 
                 // Step 3: Keep the offscreen Scene Viewport texture, cameras, and 3D depth buffer
                 // synchronized with the exact live Scene Viewport panel dimensions.
@@ -3156,6 +3711,27 @@ impl ApplicationHandler for WindowRunner {
                         }
                     }
                     WorkspaceMode::Mode3D => {
+                        if self.runtime.is_running() {
+                            if let Some(rt_scene) = self.runtime.scene() {
+                                if let Some((fps_entity, _)) = rt_scene
+                                    .world
+                                    .query::<Tag>()
+                                    .into_iter()
+                                    .find(|(_, tag)| tag.as_str() == "FpsPlayer")
+                                {
+                                    if let Some(global) =
+                                        rt_scene.world.world_transform_of(fps_entity)
+                                    {
+                                        let yaw = global.euler_degrees().y.to_radians();
+                                        let fwd = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+                                        self.camera_3d.yaw_radians = yaw;
+                                        self.camera_3d.pitch_radians = 0.04;
+                                        self.camera_3d.distance = 1.4;
+                                        self.camera_3d.target = global.translation + fwd * 1.4;
+                                    }
+                                }
+                            }
+                        }
                         if let Some(renderer_3d) = self.renderer_3d.as_mut() {
                             renderer_3d.begin_frame();
                             for (entity, global, mesh_renderer) in
@@ -3217,6 +3793,9 @@ impl ApplicationHandler for WindowRunner {
                                     });
                             }
                             WorkspaceMode::Mode3D => {
+                                if let Some(r3d) = renderer_3d {
+                                    r3d.render_shadow_pass(encoder);
+                                }
                                 let depth_view = renderer_3d.map(Renderer3D::depth_view);
                                 egui_host.viewport.render_pass(
                                     encoder,
@@ -3287,6 +3866,14 @@ impl ApplicationHandler for WindowRunner {
 
                 match render_result {
                     Ok(()) => {
+                        let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
+                        let total_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
+                        self.profiler.push(FrameSample {
+                            total_ms,
+                            update_ms,
+                            ui_ms,
+                            render_ms,
+                        });
                         self.frames_rendered += 1;
                         if let Some(max_frames) = self.options.max_frames {
                             if self.frames_rendered >= max_frames {
@@ -3376,15 +3963,13 @@ mod tests {
     }
 
     #[test]
-    fn default_actions_bind_workspace_save_load_jump_and_lighting() {
+    fn default_actions_bind_save_load_jump_and_lighting() {
         let actions = default_editor_actions();
         let mut input = InputState::new();
-        input.on_key_pressed(KeyCode::F2);
         input.on_key_pressed(KeyCode::F5);
         input.on_key_pressed(KeyCode::F9);
         input.on_key_pressed(KeyCode::Space);
         input.on_key_pressed(KeyCode::L);
-        assert!(actions.is_action_just_pressed(ACTION_TOGGLE_WORKSPACE, &input));
         assert!(actions.is_action_just_pressed(ACTION_SAVE_SCENE, &input));
         assert!(actions.is_action_just_pressed(ACTION_LOAD_SCENE, &input));
         assert!(actions.is_action_just_pressed(ACTION_JUMP_2D, &input));

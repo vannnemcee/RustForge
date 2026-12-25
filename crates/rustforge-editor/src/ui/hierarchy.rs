@@ -1,85 +1,151 @@
-//! Scene Hierarchy Panel displaying all entities in a parent-child tree with
-//! search, creation, selection, inline renaming, visibility toggles, and deletion.
+//! Unity-style **Hierarchy** panel rendered inside a dockable tab:
+//! parent-child tree with crisp indentation, monochrome vector type icons,
+//! drag-and-drop reparenting, `F2` inline rename, and full right-click context menu.
 
-use egui::RichText;
-use rustforge_scene::{Active, Children, Entity, GameObjectKind, Name, Parent, Scene};
+use egui::{Color32, RichText};
+use rustforge_scene::{
+    Active, CameraComponent, Children, Entity, GameObjectKind, LightComponent, MeshComponent3D,
+    Name, Parent, Scene, ScriptComponent, SpriteComponent2D,
+};
 
+use crate::ui::icons::{EditorIcon, draw_icon};
 use crate::ui::theme;
 use crate::ui::{EditorAction, EditorUiState};
 
-/// Draws the left Scene Hierarchy panel.
-pub fn draw_hierarchy_panel(
-    ctx: &egui::Context,
+/// Draws the Hierarchy panel contents inside a dockable `egui_dock` tab.
+pub fn draw_hierarchy_contents(
+    ui: &mut egui::Ui,
     ui_state: &mut EditorUiState,
     scene: &mut Scene,
 ) {
-    egui::SidePanel::left("rustforge_hierarchy_panel")
-        .resizable(true)
-        .default_width(240.0)
-        .width_range(180.0..=420.0)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("HIERARCHY").strong().color(theme::TEXT_MUTED));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button("+ Add", |ui| {
-                        for (label, kind) in [
-                            ("Empty Object", GameObjectKind::Empty),
-                            ("2D Sprite", GameObjectKind::Sprite2D),
-                            ("3D Cube", GameObjectKind::Cube3D),
-                            ("3D Sphere", GameObjectKind::Sphere3D),
-                            ("3D Plane", GameObjectKind::Plane3D),
-                            ("3D Cylinder", GameObjectKind::Cylinder3D),
-                            ("3D Capsule", GameObjectKind::Capsule3D),
-                            ("Point Light", GameObjectKind::PointLight3D),
-                            ("Spot Light", GameObjectKind::SpotLight3D),
-                        ] {
-                            if ui.button(label).clicked() {
-                                ui_state.push_action(EditorAction::CreateGameObject {
-                                    kind,
-                                    parent: None,
-                                });
-                                ui.close_menu();
-                            }
-                        }
-                    });
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut ui_state.hierarchy_search)
+                .hint_text("Search hierarchy...")
+                .desired_width((ui.available_width() - 62.0).max(80.0)),
+        );
+        ui.menu_button("+ Add", |ui| {
+            draw_create_menu_items(ui, ui_state, None);
+        });
+    });
+
+    // Drop zone at top to unparent a dragged child entity back to scene root
+    if let Some(dragged) = ui_state.dragging_hierarchy_entity {
+        let drop_zone = ui.add(
+            egui::Button::new(
+                RichText::new("Drop here to move to Scene Root")
+                    .color(theme::ACCENT_AMBER)
+                    .small(),
+            )
+            .min_size(egui::vec2(ui.available_width(), 22.0)),
+        );
+        if drop_zone.hovered() && ui.input(|i| i.pointer.primary_released()) {
+            ui_state.push_action(EditorAction::UnparentEntity(dragged));
+            ui_state.dragging_hierarchy_entity = None;
+        }
+    }
+
+    ui.separator();
+
+    let search_lower = ui_state.hierarchy_search.trim().to_ascii_lowercase();
+    let roots = scene.world.root_entities();
+
+    let scroll_resp = egui::ScrollArea::vertical()
+        .id_salt("hierarchy_tree_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for root in roots {
+                draw_entity_node(ui, ui_state, scene, root, &search_lower);
+            }
+            // Empty space at bottom allows right-clicking to create root GameObjects
+            let leftover = (ui.available_height()).max(32.0);
+            let (_, empty_resp) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width().max(60.0), leftover),
+                egui::Sense::click(),
+            );
+            empty_resp.context_menu(|ui| {
+                ui.menu_button("Create", |ui| {
+                    draw_create_menu_items(ui, ui_state, None);
                 });
             });
-
-            ui.add(
-                egui::TextEdit::singleline(&mut ui_state.hierarchy_search)
-                    .hint_text("Filter entities...")
-                    .desired_width(f32::INFINITY),
-            );
-
-            // Drop zone at top to unparent a dragged child entity back to scene root
-            if let Some(dragged) = ui_state.dragging_hierarchy_entity {
-                let drop_zone = ui.add(
-                    egui::Button::new(
-                        RichText::new("Drop here to move to Scene Root")
-                            .color(theme::ACCENT_AMBER)
-                            .small(),
-                    )
-                    .min_size(egui::vec2(ui.available_width(), 22.0)),
-                );
-                if drop_zone.hovered() && ui.input(|i| i.pointer.primary_released()) {
-                    ui_state.push_action(EditorAction::UnparentEntity(dragged));
-                    ui_state.dragging_hierarchy_entity = None;
-                }
-            }
-
-            ui.separator();
-
-            let search_lower = ui_state.hierarchy_search.trim().to_ascii_lowercase();
-            let roots = scene.world.root_entities();
-
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for root in roots {
-                        draw_entity_node(ui, ui_state, scene, root, &search_lower);
-                    }
-                });
         });
+    let _ = scroll_resp;
+}
+
+fn draw_create_menu_items(
+    ui: &mut egui::Ui,
+    ui_state: &mut EditorUiState,
+    parent: Option<Entity>,
+) {
+    if ui.button("Create Empty").clicked() {
+        ui_state.push_action(EditorAction::CreateGameObject {
+            kind: GameObjectKind::Empty,
+            parent,
+        });
+        ui.close_menu();
+    }
+    ui.separator();
+    ui.menu_button("3D Object", |ui| {
+        for (label, kind) in [
+            ("Cube", GameObjectKind::Cube3D),
+            ("Sphere", GameObjectKind::Sphere3D),
+            ("Plane", GameObjectKind::Plane3D),
+            ("Cylinder", GameObjectKind::Cylinder3D),
+            ("Capsule", GameObjectKind::Capsule3D),
+        ] {
+            if ui.button(label).clicked() {
+                ui_state.push_action(EditorAction::CreateGameObject { kind, parent });
+                ui.close_menu();
+            }
+        }
+    });
+    ui.menu_button("2D Object", |ui| {
+        for (label, kind) in [
+            ("Sprite", GameObjectKind::Sprite2D),
+            ("2D Camera", GameObjectKind::Camera2D),
+            ("2D Light", GameObjectKind::Light2D),
+        ] {
+            if ui.button(label).clicked() {
+                ui_state.push_action(EditorAction::CreateGameObject { kind, parent });
+                ui.close_menu();
+            }
+        }
+    });
+    ui.menu_button("Light", |ui| {
+        for (label, kind) in [
+            ("Directional Light", GameObjectKind::DirectionalLight3D),
+            ("Point Light", GameObjectKind::PointLight3D),
+            ("Spot Light", GameObjectKind::SpotLight3D),
+        ] {
+            if ui.button(label).clicked() {
+                ui_state.push_action(EditorAction::CreateGameObject { kind, parent });
+                ui.close_menu();
+            }
+        }
+    });
+    if ui.button("Camera (3D)").clicked() {
+        ui_state.push_action(EditorAction::CreateGameObject {
+            kind: GameObjectKind::Camera3D,
+            parent,
+        });
+        ui.close_menu();
+    }
+}
+
+fn entity_icon(scene: &Scene, entity: Entity) -> EditorIcon {
+    if scene.world.get_component::<CameraComponent>(entity).is_some() {
+        EditorIcon::Camera
+    } else if scene.world.get_component::<LightComponent>(entity).is_some() {
+        EditorIcon::Light
+    } else if scene.world.get_component::<MeshComponent3D>(entity).is_some() {
+        EditorIcon::Cube3D
+    } else if scene.world.get_component::<SpriteComponent2D>(entity).is_some() {
+        EditorIcon::Sprite2D
+    } else if scene.world.get_component::<ScriptComponent>(entity).is_some() {
+        EditorIcon::Script
+    } else {
+        EditorIcon::Empty
+    }
 }
 
 fn entity_matches_filter(scene: &Scene, entity: Entity, filter: &str) -> bool {
@@ -122,6 +188,7 @@ fn draw_entity_node(
     let is_selected = ui_state.selected_entity == Some(entity);
     let is_renaming = ui_state.renaming_entity == Some(entity);
     let has_parent = scene.world.get_component::<Parent>(entity).is_some();
+    let icon = entity_icon(scene, entity);
 
     let name_str = scene
         .world
@@ -134,7 +201,6 @@ fn draw_entity_node(
 
     let draw_row = |ui: &mut egui::Ui, ui_state: &mut EditorUiState, scene: &mut Scene| {
         ui.horizontal(|ui| {
-            // Active toggle checkbox
             let mut active = is_active;
             if ui
                 .checkbox(&mut active, "")
@@ -144,6 +210,15 @@ fn draw_entity_node(
                 scene.world.insert_component(entity, Active(active));
             }
 
+            let icon_col = if is_selected {
+                Color32::WHITE
+            } else if is_active {
+                theme::TEXT_MUTED
+            } else {
+                theme::TEXT_DIM
+            };
+            draw_icon(ui, icon, 13.0, icon_col);
+
             if is_renaming {
                 let mut draft = name_str.clone();
                 let resp = ui.add(
@@ -151,10 +226,16 @@ fn draw_entity_node(
                         .desired_width(140.0)
                         .id_salt(("rename_entity", entity.id())),
                 );
+                if ui_state.rename_just_started {
+                    resp.request_focus();
+                    ui_state.rename_just_started = false;
+                }
                 if resp.changed() {
                     scene.world.insert_component(entity, Name::new(draft));
                 }
-                if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if resp.lost_focus()
+                    || ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape))
+                {
                     ui_state.renaming_entity = None;
                 }
             } else {
@@ -172,6 +253,7 @@ fn draw_entity_node(
                 if resp.double_clicked() {
                     ui_state.selected_entity = Some(entity);
                     ui_state.renaming_entity = Some(entity);
+                    ui_state.rename_just_started = true;
                 }
                 if resp.drag_started() {
                     ui_state.dragging_hierarchy_entity = Some(entity);
@@ -181,7 +263,7 @@ fn draw_entity_node(
                         ui.painter().rect_stroke(
                             resp.rect.expand(1.0),
                             2.0,
-                            egui::Stroke::new(1.5_f32, theme::ACCENT_AMBER),
+                            egui::Stroke::new(1.5_f32, theme::ACCENT_BLUE),
                             egui::StrokeKind::Outside,
                         );
                         if ui.input(|i| i.pointer.primary_released()) {
@@ -194,27 +276,18 @@ fn draw_entity_node(
                     }
                 }
                 resp.context_menu(|ui| {
-                    if ui.button("Rename").clicked() {
+                    ui.menu_button("Create Child", |ui| {
+                        draw_create_menu_items(ui, ui_state, Some(entity));
+                    });
+                    ui.separator();
+                    if ui.button("Duplicate  (Ctrl+D)").clicked() {
+                        ui_state.push_action(EditorAction::DuplicateEntity(entity));
+                        ui.close_menu();
+                    }
+                    if ui.button("Rename  (F2)").clicked() {
                         ui_state.selected_entity = Some(entity);
                         ui_state.renaming_entity = Some(entity);
-                        ui.close_menu();
-                    }
-                    if ui.button("Create Empty Child").clicked() {
-                        ui_state.push_action(EditorAction::CreateGameObject {
-                            kind: GameObjectKind::Empty,
-                            parent: Some(entity),
-                        });
-                        ui.close_menu();
-                    }
-                    if ui.button("Create Child Sphere").clicked() {
-                        ui_state.push_action(EditorAction::CreateGameObject {
-                            kind: GameObjectKind::Sphere3D,
-                            parent: Some(entity),
-                        });
-                        ui.close_menu();
-                    }
-                    if ui.button("Duplicate").clicked() {
-                        ui_state.push_action(EditorAction::DuplicateEntity(entity));
+                        ui_state.rename_just_started = true;
                         ui.close_menu();
                     }
                     if has_parent && ui.button("Unparent").clicked() {
@@ -223,7 +296,7 @@ fn draw_entity_node(
                     }
                     ui.separator();
                     if ui
-                        .button(RichText::new("Delete").color(theme::ACCENT_RED))
+                        .button(RichText::new("Delete  (Del)").color(theme::ACCENT_RED))
                         .clicked()
                     {
                         ui_state.push_action(EditorAction::DeleteEntity(entity));

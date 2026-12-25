@@ -224,3 +224,30 @@ This document records significant architectural, dependency, and design decision
   2. Standardize project subdirectories (`scenes/`, `assets/{models,textures,sprites,audio,materials,shaders}/`, `builds/`) created automatically by `ProjectManager::create_project`.
   3. Bootstrap `projects/default_project/` automatically on startup if missing so the editor always opens into a valid saveable project while supporting `New Project`, `Open Project`, and `Project Settings & Scenes` modals.
 - **Consequences:** All 14 workspace crates are now active, projects persist cleanly across sessions, and `BuildSettings` feeds directly into the Milestone 15 standalone export pipeline.
+
+---
+
+## ADR-019: Standalone `rustforge-player` Binary & Self-Contained Windows Export Bundle (Milestone 15)
+
+- **Date:** 2026-12-25
+- **Status:** Accepted
+- **Context:** Milestone 15 requires an extensible build/export pipeline producing verified standalone desktop executables without claiming support for untested platforms.
+- **Decision:**
+  1. Add `rustforge-player` as a standalone binary target inside `rustforge-runtime` (zero `egui` or `rustforge-editor` dependency) that resolves `rustforge.ron`, `scenes/`, and `assets/` relative to `std::env::current_exe()`.
+  2. Implement `ExportPipeline::export_project` in `rustforge-project` to validate the manifest & startup scene, build `rustforge-player.exe`, rename and package it alongside `rustforge.ron`, `scenes/`, and `assets/`, and record structured `ExportReport` logs.
+  3. Gate `TargetPlatform::LinuxX64` with an explicit unsupported-on-Windows error rather than claiming untested support.
+- **Consequences:** Exported Windows games run completely independently of the editor or Cargo workspace at full native GPU performance (verified live at `919.9 FPS`–`1011.4 FPS` on Vulkan).
+
+---
+
+## ADR-020: Built-In `FrameProfiler`, In-Place GPU Material Updates, & Cross-Crate Integration Suite (Milestone 16 — `v1.0.0`)
+
+- **Date:** 2026-12-25
+- **Status:** Accepted
+- **Context:** Milestone 16 requires real CPU/GPU performance profiling, memory/rendering leak elimination, optimized release builds, end-to-end integration test coverage, and a complete `v1.0.0` documentation audit.
+- **Decision:**
+  1. Implement a zero-dependency 120-frame ring-buffer `FrameProfiler` in `rustforge-core` measuring total, Update/Physics, Editor UI, and GPU Render durations, computing Avg FPS and 1% Low FPS (99th percentile), visualized in a floating `egui` **Performance Profiler** window with a sparkline graph and live GPU/Asset/Audio/Undo resource telemetry.
+  2. Add `Renderer3D::update_material()` and update `WindowRunner::sync_entity_gpu` to mutate existing 3D material slots in-place and reuse cached `gpu_textures_2d` + `AssetManager` textures instead of allocating new GPU slots on every Inspector edit.
+  3. Add `[profile.release]` (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`) to workspace `Cargo.toml` for fast, compact standalone game exports.
+  4. Add `crates/rustforge-editor/tests/engine_integration.rs` exercising all 14 workspace crates end-to-end in deterministic CI-safe integration tests.
+- **Consequences:** Long interactive Inspector editing sessions run with zero GPU material or texture slot growth, developers can diagnose frame spikes live inside the editor, and the entire 14-crate engine is regression-protected by 94 passing tests.

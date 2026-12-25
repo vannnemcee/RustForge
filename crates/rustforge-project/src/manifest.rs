@@ -56,7 +56,7 @@ impl Default for BuildSettings {
             executable_name: "rustforge_game".to_owned(),
             output_dir: "builds".to_owned(),
             target_platform: TargetPlatform::WindowsX64,
-            release_mode: true,
+            release_mode: false,
             include_default_assets: true,
         }
     }

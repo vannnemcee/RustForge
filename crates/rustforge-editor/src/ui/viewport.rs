@@ -12,11 +12,12 @@ use crate::ui::gizmo;
 use crate::ui::theme;
 use crate::ui::{EditorAction, EditorUiState, ViewportStats};
 
-/// Draws the central Scene Viewport panel and updates viewport size, hover/focus,
-/// gizmo manipulation, object picking, and asset drag-and-drop placement.
+/// Draws the Scene Viewport contents inside a dockable `egui_dock` tab and updates
+/// viewport size, hover/focus, gizmo manipulation, object picking, and asset drop targets.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_viewport_panel(
+pub fn draw_viewport_contents(
     ctx: &egui::Context,
+    ui: &mut egui::Ui,
     ui_state: &mut EditorUiState,
     scene: &mut Scene,
     camera_2d: &Camera2D,
@@ -24,16 +25,14 @@ pub fn draw_viewport_panel(
     viewport_texture: egui::TextureId,
     stats: &ViewportStats,
 ) {
-    egui::CentralPanel::default()
-        .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(Margin::same(0)))
-        .show(ctx, |ui| {
             // Compact viewport header bar with workspace-specific quick toggles + Grid/Snap
+            // Uses `horizontal_wrapped` so controls never overlap or clip at 1280x720 or 125%/150% DPI.
             egui::Frame::NONE
-                .fill(Color32::from_rgb(20, 22, 28))
+                .fill(theme::BG_PANEL)
                 .inner_margin(Margin::symmetric(8, 4))
                 .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let mode_badge = match stats.workspace {
                             WorkspaceMode::Mode2D => RichText::new("2D VIEWPORT")
                                 .color(theme::ACCENT_AMBER)
@@ -104,16 +103,23 @@ pub fn draw_viewport_panel(
                                 {
                                     ui_state.push_action(EditorAction::ToggleSkybox3D);
                                 }
+                                if ui
+                                    .selectable_label(stats.shadows_3d_enabled, "Shadows")
+                                    .on_hover_text("Toggle 2048x2048 3D PCF directional shadows")
+                                    .clicked()
+                                {
+                                    ui_state.push_action(EditorAction::ToggleShadows3D);
+                                }
                             }
                         }
 
-                        if ui.button("Reset Cam (R)").clicked() {
+                        if ui.button("Reset Cam (Shift+R)").clicked() {
                             ui_state.push_action(EditorAction::ResetCamera);
                         }
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.checkbox(&mut ui_state.panels.stats_overlay, "FPS");
-                        });
+                        ui.separator();
+                        ui.checkbox(&mut ui_state.panels.stats_overlay, "FPS");
+                        ui.checkbox(&mut ui_state.show_profiler_window, "Profiler");
                     });
                 });
 
@@ -208,13 +214,10 @@ pub fn draw_viewport_panel(
                     .interactable(false)
                     .show(ctx, |ui| {
                         egui::Frame::NONE
-                            .fill(Color32::from_rgba_unmultiplied(14, 16, 22, 205))
-                            .stroke(Stroke::new(
-                                1.0_f32,
-                                Color32::from_rgba_unmultiplied(70, 82, 110, 180),
-                            ))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(Margin::symmetric(10, 6))
+                            .fill(theme::OVERLAY_BG)
+                            .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                            .corner_radius(CornerRadius::same(theme::RADIUS_MD))
+                            .inner_margin(Margin::symmetric(8, 4))
                             .show(ui, |ui| {
                                 let fps_color = if stats.fps >= 55.0 {
                                     theme::ACCENT_GREEN
@@ -291,10 +294,14 @@ pub fn draw_viewport_panel(
                         .interactable(false)
                         .show(ctx, |ui| {
                             egui::Frame::NONE
-                                .fill(Color32::from_rgba_unmultiplied(14, 22, 18, 220))
+                                .fill(if ui_state.sim_state == crate::ui::SimulationState::Playing {
+                                    theme::OVERLAY_PLAY_BG
+                                } else {
+                                    theme::OVERLAY_PAUSE_BG
+                                })
                                 .stroke(Stroke::new(1.0_f32, border_col))
-                                .corner_radius(CornerRadius::same(4))
-                                .inner_margin(Margin::symmetric(10, 4))
+                                .corner_radius(CornerRadius::same(theme::RADIUS_MD))
+                                .inner_margin(Margin::symmetric(8, 4))
                                 .show(ui, |ui| {
                                     ui.label(
                                         RichText::new(banner_text)
@@ -312,10 +319,10 @@ pub fn draw_viewport_panel(
                 let hint_pos = egui::pos2(rect.min.x + 10.0, rect.max.y - 28.0);
                 let hint = match stats.workspace {
                     WorkspaceMode::Mode2D => {
-                        "Click: Pick | 1/2/3: Gizmo | Middle-Drag/WASD: Pan | Scroll: Zoom | Ctrl+Z: Undo"
+                        "Q/W/E/R: Pan/Move/Rot/Scale | F: Focus | RMB+WASD: Fly | Scroll: Zoom"
                     }
                     WorkspaceMode::Mode3D => {
-                        "Click: Pick | 1/2/3: Gizmo | Right-Drag: Orbit | Middle-Drag/WASD: Pan | Ctrl+Z: Undo"
+                        "Q/W/E/R: Pan/Move/Rot/Scale | F: Focus | RMB+WASD: Fly | MMB: Pan"
                     }
                 };
                 egui::Area::new(egui::Id::new("viewport_hint_overlay"))
@@ -323,13 +330,12 @@ pub fn draw_viewport_panel(
                     .interactable(false)
                     .show(ctx, |ui| {
                         egui::Frame::NONE
-                            .fill(Color32::from_rgba_unmultiplied(14, 16, 22, 175))
-                            .corner_radius(CornerRadius::same(4))
+                            .fill(theme::OVERLAY_BG)
+                            .corner_radius(CornerRadius::same(theme::RADIUS_MD))
                             .inner_margin(Margin::symmetric(8, 3))
                             .show(ui, |ui| {
                                 ui.label(RichText::new(hint).color(theme::TEXT_MUTED).small());
                             });
                     });
             }
-        });
 }

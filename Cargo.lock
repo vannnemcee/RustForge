@@ -19,6 +19,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
+name = "accesskit"
+version = "0.17.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3d3b8f9bae46a948369bc4a03e815d4ed6d616bd00de4051133a5019dc31c5a"
+dependencies = [
+ "enumn",
+ "serde",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -671,6 +681,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
+name = "duplicate"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e92f10a49176cbffacaedabfaa11d51db1ea0f80a83c26e1873b43cd1742c24"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "proc-macro2-diagnostics",
+]
+
+[[package]]
 name = "ecolor"
 version = "0.31.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -678,6 +699,7 @@ checksum = "bc4feb366740ded31a004a0e4452fbf84e80ef432ecf8314c485210229672fd1"
 dependencies = [
  "bytemuck",
  "emath",
+ "serde",
 ]
 
 [[package]]
@@ -686,6 +708,7 @@ version = "0.31.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "25dd34cec49ab55d85ebf70139cb1ccd29c977ef6b6ba4fe85489d6877ee9ef3"
 dependencies = [
+ "accesskit",
  "ahash",
  "bitflags 2.13.2",
  "emath",
@@ -693,6 +716,7 @@ dependencies = [
  "log",
  "nohash-hasher",
  "profiling",
+ "serde",
 ]
 
 [[package]]
@@ -734,6 +758,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui_dock"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ea7536fb0243aea55c1ca123a41a18253e16520d427a7213da584b9e2cb3973"
+dependencies = [
+ "duplicate",
+ "egui",
+ "paste",
+ "serde",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -746,6 +782,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e4cadcff7a5353ba72b7fea76bf2122b5ebdbc68e8155aa56dfdea90083fe1b"
 dependencies = [
  "bytemuck",
+ "serde",
 ]
 
 [[package]]
@@ -767,6 +804,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "enumn"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f9ed6b3789237c8a0c1c505af1c7eb2c560df6186f01b098c3a1064ea532f38"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "epaint"
 version = "0.31.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -782,6 +830,7 @@ dependencies = [
  "nohash-hasher",
  "parking_lot",
  "profiling",
+ "serde",
 ]
 
 [[package]]
@@ -2358,6 +2407,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "proc-macro2-diagnostics"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af066a9c399a26e020ada66a034357a868728e72cd426f3adcd35f80d88d88c8"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "version_check",
+]
+
+[[package]]
 name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2584,7 +2645,7 @@ dependencies = [
 
 [[package]]
 name = "rustforge-animation"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "rustforge-core",
  "serde",
@@ -2592,7 +2653,7 @@ dependencies = [
 
 [[package]]
 name = "rustforge-assets"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "gltf",
  "image",
@@ -2603,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "rustforge-audio"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "kira",
  "serde",
@@ -2613,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "rustforge-core"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "glam 0.29.3",
  "serde",
@@ -2624,11 +2685,13 @@ dependencies = [
 
 [[package]]
 name = "rustforge-editor"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "egui",
  "egui-wgpu",
  "egui-winit",
+ "egui_dock",
+ "ron",
  "rustforge-animation",
  "rustforge-assets",
  "rustforge-audio",
@@ -2642,6 +2705,8 @@ dependencies = [
  "rustforge-renderer-3d",
  "rustforge-runtime",
  "rustforge-scene",
+ "rustforge-script",
+ "serde",
  "thiserror 2.0.24",
  "tracing",
  "winit",
@@ -2649,14 +2714,14 @@ dependencies = [
 
 [[package]]
 name = "rustforge-input"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "rustforge-core",
 ]
 
 [[package]]
 name = "rustforge-physics-2d"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "rapier2d",
  "rustforge-core",
@@ -2666,7 +2731,7 @@ dependencies = [
 
 [[package]]
 name = "rustforge-physics-3d"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "rapier3d",
  "rustforge-core",
@@ -2676,11 +2741,12 @@ dependencies = [
 
 [[package]]
 name = "rustforge-project"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "ron",
  "rustforge-core",
  "rustforge-scene",
+ "rustforge-script",
  "serde",
  "thiserror 2.0.24",
  "tracing",
@@ -2688,7 +2754,7 @@ dependencies = [
 
 [[package]]
 name = "rustforge-renderer"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "pollster",
  "thiserror 2.0.24",
@@ -2698,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "rustforge-renderer-2d"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "bytemuck",
  "ron",
@@ -2713,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "rustforge-renderer-3d"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "bytemuck",
  "rustforge-assets",
@@ -2725,27 +2791,44 @@ dependencies = [
 
 [[package]]
 name = "rustforge-runtime"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "rustforge-animation",
+ "rustforge-assets",
+ "rustforge-audio",
  "rustforge-core",
  "rustforge-input",
  "rustforge-physics-2d",
  "rustforge-physics-3d",
+ "rustforge-project",
+ "rustforge-renderer",
  "rustforge-renderer-2d",
+ "rustforge-renderer-3d",
  "rustforge-scene",
+ "rustforge-script",
  "thiserror 2.0.24",
  "tracing",
+ "winit",
 ]
 
 [[package]]
 name = "rustforge-scene"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "ron",
  "rustforge-core",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "rustforge-script"
+version = "1.1.0"
+dependencies = [
+ "rustforge-core",
+ "rustforge-input",
+ "serde",
  "thiserror 2.0.24",
 ]
 

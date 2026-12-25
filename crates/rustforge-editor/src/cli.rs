@@ -1,33 +1,30 @@
 //! Command-line argument parsing for the `rustforge` desktop binary.
 
+use std::path::PathBuf;
+
 use rustforge_core::{EngineConfig, EngineInfo, LogLevel, WorkspaceMode};
 
 use crate::app::EditorError;
 
 /// Runtime options parsed from CLI arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct LaunchOptions {
     /// Core engine startup configuration.
     pub config: EngineConfig,
     /// Optional frame limit after which the window closes cleanly (useful for automated
     /// smoke tests and profiling). `None` keeps the window open until the user closes it.
     pub max_frames: Option<u64>,
-}
-
-impl Default for LaunchOptions {
-    fn default() -> Self {
-        Self {
-            config: EngineConfig::default(),
-            max_frames: None,
-        }
-    }
+    /// Optional explicit UI zoom/DPI scale factor override (e.g., `1.25` for 125%, `1.5` for 150%).
+    pub ui_scale_override: Option<f32>,
 }
 
 /// Action resolved from command-line arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CliAction {
     /// Launch the RustForge application with the parsed options.
     Run(LaunchOptions),
+    /// Export the RustForge project at the specified directory into a standalone executable bundle.
+    ExportProject(PathBuf),
     /// Print CLI usage instructions and exit cleanly.
     ShowHelp,
     /// Print engine version metadata and exit cleanly.
@@ -46,7 +43,11 @@ OPTIONS:\n    \
     -V, --version              Show engine version information and exit\n    \
     --log-level <LEVEL>        Set log verbosity (error, warn, info, debug, trace)\n    \
     --mode <2d|3d>             Set initial workspace mode (default: 3d)\n    \
-    --max-frames <COUNT>       Exit cleanly after rendering COUNT frames\n\n\
+    --width <PX>               Override initial window width in logical pixels\n    \
+    --height <PX>              Override initial window height in logical pixels\n    \
+    --scale <FACTOR>           Override UI scale factor (e.g. 1.0, 1.25, 1.5)\n    \
+    --max-frames <COUNT>       Exit cleanly after rendering COUNT frames\n    \
+    --export <PROJECT_DIR>     Export project to standalone executable bundle and exit\n\n\
 WINDOW CONTROLS (Milestone 8):\n    \
     F2                         Switch between 3D Workspace and 2D Workspace\n    \
     F5 / F9                    Save / Load active scene (projects/default_scene.ron)\n    \
@@ -82,6 +83,12 @@ where
         match arg {
             "-h" | "--help" => return Ok(CliAction::ShowHelp),
             "-V" | "--version" => return Ok(CliAction::ShowVersion),
+            "--export" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| EditorError::MissingFlagValue("--export".to_owned()))?;
+                return Ok(CliAction::ExportProject(PathBuf::from(value.as_ref())));
+            }
             "--log-level" => {
                 let value = iter
                     .next()
@@ -93,6 +100,24 @@ where
                     .next()
                     .ok_or_else(|| EditorError::MissingFlagValue("--mode".to_owned()))?;
                 options.config.default_workspace = value.as_ref().parse::<WorkspaceMode>()?;
+            }
+            "--width" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| EditorError::MissingFlagValue("--width".to_owned()))?;
+                options.config.window_width = parse_u32_flag("--width", value.as_ref())?;
+            }
+            "--height" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| EditorError::MissingFlagValue("--height".to_owned()))?;
+                options.config.window_height = parse_u32_flag("--height", value.as_ref())?;
+            }
+            "--scale" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| EditorError::MissingFlagValue("--scale".to_owned()))?;
+                options.ui_scale_override = Some(parse_scale_flag(value.as_ref())?);
             }
             "--max-frames" => {
                 let value = iter
@@ -129,6 +154,40 @@ fn parse_max_frames(raw: &str) -> Result<u64, EditorError> {
     if parsed == 0 {
         return Err(EditorError::InvalidFlagValue {
             flag: "--max-frames".to_owned(),
+            value: raw.to_owned(),
+        });
+    }
+    Ok(parsed)
+}
+
+fn parse_u32_flag(flag: &str, raw: &str) -> Result<u32, EditorError> {
+    let parsed = raw
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| EditorError::InvalidFlagValue {
+            flag: flag.to_owned(),
+            value: raw.to_owned(),
+        })?;
+    if parsed == 0 {
+        return Err(EditorError::InvalidFlagValue {
+            flag: flag.to_owned(),
+            value: raw.to_owned(),
+        });
+    }
+    Ok(parsed)
+}
+
+fn parse_scale_flag(raw: &str) -> Result<f32, EditorError> {
+    let parsed = raw
+        .trim()
+        .parse::<f32>()
+        .map_err(|_| EditorError::InvalidFlagValue {
+            flag: "--scale".to_owned(),
+            value: raw.to_owned(),
+        })?;
+    if !parsed.is_finite() || !(0.5..=4.0).contains(&parsed) {
+        return Err(EditorError::InvalidFlagValue {
+            flag: "--scale".to_owned(),
             value: raw.to_owned(),
         });
     }

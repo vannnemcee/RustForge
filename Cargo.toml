@@ -15,10 +15,11 @@ members = [
     "crates/rustforge-editor",
     "crates/rustforge-runtime",
     "crates/rustforge-project",
+    "crates/rustforge-script",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["RustForge Contributors"]
@@ -41,6 +42,13 @@ debug = "line-tables-only"
 debug = false
 opt-level = 1
 
+# Optimized and compact release binaries for exported standalone games.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [workspace.dependencies]
 # Active internal workspace dependencies (All 14 crates — Milestones 1–14)
 rustforge-animation = { path = "crates/rustforge-animation" }
@@ -56,6 +64,7 @@ rustforge-renderer-2d = { path = "crates/rustforge-renderer-2d" }
 rustforge-renderer-3d = { path = "crates/rustforge-renderer-3d" }
 rustforge-runtime = { path = "crates/rustforge-runtime" }
 rustforge-scene = { path = "crates/rustforge-scene" }
+rustforge-script = { path = "crates/rustforge-script" }
 
 # Active external dependencies
 # Milestone 1: Foundation & Structured Logging
@@ -87,10 +96,11 @@ rapier2d = "0.22"
 rapier3d = "0.22"
 gltf = { version = "1", default-features = false, features = ["import", "utils", "names"] }
 
-# Milestone 9: Native Visual Editor UI
+# Milestone 9 & Fase 2: Native Visual Editor UI & Docking
 egui = "0.31"
 egui-wgpu = "0.31"
 egui-winit = "0.31"
+egui_dock = { version = "0.16", features = ["serde"] }
 
 # Milestone 12: Audio Engine
 kira = { version = "0.10", default-features = false, features = ["cpal", "wav", "ogg", "mp3", "flac"] }

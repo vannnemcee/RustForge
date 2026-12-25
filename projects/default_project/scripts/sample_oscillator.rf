@@ -1,0 +1,14 @@
+// Smooth Floating & Spinning Oscillator (Works in 2D and 3D)
+export var amplitude = 0.35
+export var frequency = 2.5
+export var spin_speed = 1.4
+
+fn on_start() {
+    log("Oscillator started on " + self.name)
+}
+
+fn on_update(dt) {
+    let bob = sin(time() * frequency) * amplitude * dt
+    move_by(0.0, bob, 0.0)
+    rotate_y(spin_speed * dt)
+}

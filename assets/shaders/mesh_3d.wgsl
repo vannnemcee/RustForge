@@ -1,4 +1,4 @@
-// RustForge Engine — 3D Cook-Torrance PBR, Texture Mapping & Multi-Light Shader (Milestone 8)
+// RustForge Engine — 3D Cook-Torrance PBR, Texture Mapping, Multi-Light & PCF Soft Shadow Shader
 
 const PI: f32 = 3.14159265359;
 
@@ -18,6 +18,8 @@ struct LightingUniform {
     spot_direction: vec4<f32>,    // xyz = normalized aim direction, w = cos(outer_angle)
     spot_color: vec4<f32>,        // rgb = color, w = intensity
     spot_params: vec4<f32>,       // x = cos(inner_angle)
+    light_view_proj: mat4x4<f32>, // directional shadow camera orthographic VP
+    shadow_params: vec4<f32>,     // x = enabled (0/1), y = depth_bias, z = texel_size, w = strength
 };
 
 struct ObjectUniform {
@@ -32,6 +34,12 @@ var<uniform> camera: Camera3DUniform;
 
 @group(0) @binding(1)
 var<uniform> lighting: LightingUniform;
+
+@group(0) @binding(2)
+var shadow_map: texture_depth_2d;
+
+@group(0) @binding(3)
+var shadow_sampler: sampler_comparison;
 
 @group(1) @binding(0)
 var<uniform> object: ObjectUniform;
@@ -122,6 +130,35 @@ fn evaluate_pbr_light(
     return (diffuse + specular) * radiance * ndotl;
 }
 
+/// Evaluates 3x3 hardware PCF directional shadow visibility in `[1.0 - strength, 1.0]`.
+/// All `textureSampleCompare` calls execute in uniform control flow for WGSL validation.
+fn sample_directional_shadow(world_pos: vec3<f32>, world_normal: vec3<f32>, dir_l: vec3<f32>) -> f32 {
+    let normal_offset = world_normal * 0.032;
+    let light_clip = lighting.light_view_proj * vec4<f32>(world_pos + normal_offset, 1.0);
+    let ndc = light_clip.xyz / max(light_clip.w, 0.0001);
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+
+    let ndotl = max(dot(world_normal, dir_l), 0.0);
+    let bias = max(lighting.shadow_params.y * (1.0 - ndotl), lighting.shadow_params.y * 0.35);
+    let depth_ref = clamp(ndc.z - bias, 0.0, 1.0);
+    let texel = lighting.shadow_params.z;
+
+    var pcf = 0.0;
+    for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
+        for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
+            let offset = vec2<f32>(f32(ox) * texel, f32(oy) * texel);
+            pcf = pcf + textureSampleCompare(shadow_map, shadow_sampler, uv + offset, depth_ref);
+        }
+    }
+    pcf = pcf / 9.0;
+
+    let in_bounds = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && ndc.z >= 0.0 && ndc.z <= 1.0;
+    let raw_vis = select(1.0, pcf, in_bounds);
+    let strength = lighting.shadow_params.w;
+    let enabled = lighting.shadow_params.x;
+    return mix(1.0, mix(1.0 - strength, 1.0, raw_vis), enabled);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(input.world_normal);
@@ -149,9 +186,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     var lo = vec3<f32>(0.0);
 
-    // 1. Directional Key Light
+    // 1. Directional Key Light with real-time 3x3 PCF soft shadows
     let dir_l = normalize(-lighting.dir_direction.xyz);
-    let dir_rad = lighting.dir_color.rgb * lighting.dir_color.w;
+    let shadow_vis = sample_directional_shadow(input.world_pos, n, dir_l);
+    let dir_rad = lighting.dir_color.rgb * lighting.dir_color.w * shadow_vis;
     lo = lo + evaluate_pbr_light(n, v, dir_l, dir_rad, albedo, roughness, metallic, f0);
 
     // 2. Point Accent Light

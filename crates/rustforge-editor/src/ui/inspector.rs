@@ -4,158 +4,175 @@
 
 use std::path::PathBuf;
 
-use egui::{Color32, RichText};
+use egui::RichText;
 use rustforge_animation::{PlaybackState, SkeletalAnimator, Skeleton, SpriteAnimator};
 use rustforge_audio::AudioSourceComponent;
 use rustforge_core::{Color, Transform, Vec3};
+use rustforge_project::Project;
 use rustforge_scene::{
     Active, CameraComponent, Entity, LightComponent, LightKind, MeshComponent3D, Name, Primitive3D,
-    Scene, SpriteComponent2D, Tag,
+    Scene, ScriptComponent, SpriteComponent2D, Tag,
 };
+use rustforge_script::{ScriptValue, parse_script};
 
 use crate::ui::theme;
 use crate::ui::{EditorAction, EditorUiState};
 
-/// Draws the right Entity Inspector panel.
-pub fn draw_inspector_panel(
-    ctx: &egui::Context,
+/// Draws the Entity Inspector panel contents inside a dockable `egui_dock` tab.
+pub fn draw_inspector_contents(
+    ui: &mut egui::Ui,
     ui_state: &mut EditorUiState,
     scene: &mut Scene,
+    project: &Project,
 ) {
-    egui::SidePanel::right("rustforge_inspector_panel")
-        .resizable(true)
-        .default_width(290.0)
-        .width_range(230.0..=460.0)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("INSPECTOR").strong().color(theme::TEXT_MUTED));
-            });
+    let Some(entity) = ui_state.selected_entity else {
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new("Select an entity in the Hierarchy panel to inspect and edit its Transform and Components.")
+                .color(theme::TEXT_MUTED),
+        );
+        return;
+    };
+
+    if !scene.world.is_alive(entity) {
+        ui_state.selected_entity = None;
+        return;
+    }
+
+    egui::ScrollArea::vertical()
+        .id_salt("inspector_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            draw_entity_header(ui, scene, entity);
             ui.separator();
+            draw_transform_section(ui, ui_state, scene, entity);
 
-            let Some(entity) = ui_state.selected_entity else {
-                ui.add_space(12.0);
-                ui.label(
-                    RichText::new("Select an entity in the Hierarchy panel to inspect and edit its Transform and Components.")
-                        .color(theme::TEXT_MUTED),
-                );
-                return;
-            };
-
-            if !scene.world.is_alive(entity) {
-                ui_state.selected_entity = None;
-                return;
+            if scene.world.get_component::<SpriteComponent2D>(entity).is_some() {
+                ui.separator();
+                draw_sprite_section(ui, ui_state, scene, entity);
             }
 
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    draw_entity_header(ui, scene, entity);
+            if scene.world.get_component::<MeshComponent3D>(entity).is_some() {
+                ui.separator();
+                draw_mesh_section(ui, ui_state, scene, entity);
+            }
+
+            if scene.world.get_component::<LightComponent>(entity).is_some() {
+                ui.separator();
+                draw_light_section(ui, ui_state, scene, entity);
+            }
+
+            if scene.world.get_component::<CameraComponent>(entity).is_some() {
+                ui.separator();
+                draw_camera_section(ui, ui_state, scene, entity);
+            }
+
+            if scene.world.get_component::<SpriteAnimator>(entity).is_some() {
+                ui.separator();
+                draw_sprite_animator_section(ui, scene, entity);
+            }
+
+            if scene.world.get_component::<SkeletalAnimator>(entity).is_some() {
+                ui.separator();
+                draw_skeletal_animator_section(ui, scene, entity);
+            }
+
+            if scene
+                .world
+                .get_component::<AudioSourceComponent>(entity)
+                .is_some()
+            {
+                ui.separator();
+                draw_audio_source_section(ui, ui_state, scene, entity);
+            }
+
+            if scene
+                .world
+                .get_component::<ScriptComponent>(entity)
+                .is_some()
+            {
+                ui.separator();
+                draw_script_component_section(ui, ui_state, scene, entity, project);
+            }
+
+            ui.separator();
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.menu_button("+ Add Component", |ui| {
+                    ui.set_min_width(190.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ui_state.add_component_search)
+                            .hint_text("Search components...")
+                            .desired_width(185.0),
+                    );
                     ui.separator();
-                    draw_transform_section(ui, ui_state, scene, entity);
 
-                    if scene.world.get_component::<SpriteComponent2D>(entity).is_some() {
-                        ui.separator();
-                        draw_sprite_section(ui, ui_state, scene, entity);
+                    let q = ui_state.add_component_search.trim().to_ascii_lowercase();
+                    let candidates: [(&str, &'static str, bool); 6] = [
+                        (
+                            "Sprite 2D",
+                            "sprite2d",
+                            scene.world.get_component::<SpriteComponent2D>(entity).is_none(),
+                        ),
+                        (
+                            "Mesh 3D",
+                            "mesh3d",
+                            scene.world.get_component::<MeshComponent3D>(entity).is_none(),
+                        ),
+                        (
+                            "Light",
+                            "light",
+                            scene.world.get_component::<LightComponent>(entity).is_none(),
+                        ),
+                        (
+                            "Camera",
+                            "camera",
+                            scene.world.get_component::<CameraComponent>(entity).is_none(),
+                        ),
+                        (
+                            "Audio Source",
+                            "audio",
+                            scene.world.get_component::<AudioSourceComponent>(entity).is_none(),
+                        ),
+                        (
+                            "ForgeScript (.rf)",
+                            "script",
+                            scene.world.get_component::<ScriptComponent>(entity).is_none(),
+                        ),
+                    ];
+                    let mut shown = 0usize;
+                    for (label, kind, available) in candidates {
+                        if !available {
+                            continue;
+                        }
+                        if !q.is_empty() && !label.to_ascii_lowercase().contains(&q) {
+                            continue;
+                        }
+                        shown += 1;
+                        if ui.button(label).clicked() {
+                            ui_state.add_component_search.clear();
+                            ui_state.push_action(EditorAction::AddComponent { entity, kind });
+                            ui.close_menu();
+                        }
                     }
-
-                    if scene.world.get_component::<MeshComponent3D>(entity).is_some() {
-                        ui.separator();
-                        draw_mesh_section(ui, ui_state, scene, entity);
+                    if shown == 0 {
+                        ui.label(
+                            RichText::new("No matching components")
+                                .color(theme::TEXT_MUTED)
+                                .small(),
+                        );
                     }
-
-                    if scene.world.get_component::<LightComponent>(entity).is_some() {
-                        ui.separator();
-                        draw_light_section(ui, ui_state, scene, entity);
-                    }
-
-                    if scene.world.get_component::<CameraComponent>(entity).is_some() {
-                        ui.separator();
-                        draw_camera_section(ui, ui_state, scene, entity);
-                    }
-
-                    if scene.world.get_component::<SpriteAnimator>(entity).is_some() {
-                        ui.separator();
-                        draw_sprite_animator_section(ui, scene, entity);
-                    }
-
-                    if scene.world.get_component::<SkeletalAnimator>(entity).is_some() {
-                        ui.separator();
-                        draw_skeletal_animator_section(ui, scene, entity);
-                    }
-
-                    if scene
-                        .world
-                        .get_component::<AudioSourceComponent>(entity)
-                        .is_some()
-                    {
-                        ui.separator();
-                        draw_audio_source_section(ui, ui_state, scene, entity);
-                    }
-
-                    ui.separator();
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.menu_button("+ Add Component", |ui| {
-                            if scene.world.get_component::<SpriteComponent2D>(entity).is_none()
-                                && ui.button("Sprite 2D").clicked()
-                            {
-                                ui_state.push_action(EditorAction::AddComponent {
-                                    entity,
-                                    kind: "sprite2d",
-                                });
-                                ui.close_menu();
-                            }
-                            if scene.world.get_component::<MeshComponent3D>(entity).is_none()
-                                && ui.button("Mesh 3D").clicked()
-                            {
-                                ui_state.push_action(EditorAction::AddComponent {
-                                    entity,
-                                    kind: "mesh3d",
-                                });
-                                ui.close_menu();
-                            }
-                            if scene.world.get_component::<LightComponent>(entity).is_none()
-                                && ui.button("Light").clicked()
-                            {
-                                ui_state.push_action(EditorAction::AddComponent {
-                                    entity,
-                                    kind: "light",
-                                });
-                                ui.close_menu();
-                            }
-                            if scene.world.get_component::<CameraComponent>(entity).is_none()
-                                && ui.button("Camera").clicked()
-                            {
-                                ui_state.push_action(EditorAction::AddComponent {
-                                    entity,
-                                    kind: "camera",
-                                });
-                                ui.close_menu();
-                            }
-                            if scene
-                                .world
-                                .get_component::<AudioSourceComponent>(entity)
-                                .is_none()
-                                && ui.button("Audio Source").clicked()
-                            {
-                                ui_state.push_action(EditorAction::AddComponent {
-                                    entity,
-                                    kind: "audio",
-                                });
-                                ui.close_menu();
-                            }
-                        });
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .button(RichText::new("Delete").color(theme::ACCENT_RED))
-                                .clicked()
-                            {
-                                ui_state.push_action(EditorAction::DeleteEntity(entity));
-                            }
-                        });
-                    });
                 });
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .button(RichText::new("Delete").color(theme::ACCENT_RED))
+                        .clicked()
+                    {
+                        ui_state.push_action(EditorAction::DeleteEntity(entity));
+                    }
+                });
+            });
         });
 }
 
@@ -213,21 +230,33 @@ fn draw_transform_section(
             let mut changed = false;
             let mut started_drag = false;
 
-            let (c1, s1) = draw_vec3_row(ui, "Position", &mut transform.translation, 0.05);
-            changed |= c1;
-            started_drag |= s1;
+            egui::Grid::new(("transform_grid", entity.id()))
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+                .min_col_width(64.0)
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Position").color(theme::TEXT_MUTED));
+                    let (c1, s1) = draw_vec3_fields(ui, &mut transform.translation, 0.05);
+                    changed |= c1;
+                    started_drag |= s1;
+                    ui.end_row();
 
-            let mut euler = transform.euler_degrees();
-            let (c2, s2) = draw_vec3_row(ui, "Rotation", &mut euler, 0.5);
-            if c2 {
-                transform.set_euler_degrees(euler);
-                changed = true;
-            }
-            started_drag |= s2;
+                    ui.label(RichText::new("Rotation").color(theme::TEXT_MUTED));
+                    let mut euler = transform.euler_degrees();
+                    let (c2, s2) = draw_vec3_fields(ui, &mut euler, 0.5);
+                    if c2 {
+                        transform.set_euler_degrees(euler);
+                        changed = true;
+                    }
+                    started_drag |= s2;
+                    ui.end_row();
 
-            let (c3, s3) = draw_vec3_row(ui, "Scale", &mut transform.scale, 0.02);
-            changed |= c3;
-            started_drag |= s3;
+                    ui.label(RichText::new("Scale").color(theme::TEXT_MUTED));
+                    let (c3, s3) = draw_vec3_fields(ui, &mut transform.scale, 0.02);
+                    changed |= c3;
+                    started_drag |= s3;
+                    ui.end_row();
+                });
 
             ui.horizontal(|ui| {
                 if ui.small_button("Reset Transform").clicked() {
@@ -252,17 +281,10 @@ fn draw_transform_section(
         });
 }
 
-fn draw_vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f32) -> (bool, bool) {
+fn draw_vec3_fields(ui: &mut egui::Ui, v: &mut Vec3, speed: f32) -> (bool, bool) {
     let mut changed = false;
     let mut drag_started = false;
     ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(58.0, 18.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.label(RichText::new(label).color(theme::TEXT_MUTED));
-            },
-        );
         ui.colored_label(theme::ACCENT_RED, "X");
         let rx = ui.add(egui::DragValue::new(&mut v.x).speed(speed).fixed_decimals(2));
         changed |= rx.changed();
@@ -522,7 +544,7 @@ fn draw_camera_section(
             }
             ui.label(
                 RichText::new(format!("Clip: {:.2} .. {:.1}", cam.near, cam.far))
-                    .color(Color32::from_rgb(138, 146, 165))
+                    .color(theme::TEXT_MUTED)
                     .small(),
             );
 
@@ -765,7 +787,10 @@ fn draw_audio_source_section(
 
             ui.horizontal(|ui| {
                 if ui
-                    .add(egui::Button::new("Play Clip").fill(Color32::from_rgb(24, 130, 68)))
+                    .add(
+                        egui::Button::new(RichText::new("Play Clip").color(theme::TEXT_ON_ACCENT))
+                            .fill(theme::ACCENT_BLUE),
+                    )
                     .clicked()
                 {
                     ui_state.push_action(EditorAction::PlayAudioFile {
@@ -791,5 +816,117 @@ fn draw_audio_source_section(
 
     if changed {
         scene.world.insert_component(entity, audio);
+    }
+}
+
+fn draw_script_component_section(
+    ui: &mut egui::Ui,
+    ui_state: &mut EditorUiState,
+    scene: &mut Scene,
+    entity: Entity,
+    project: &Project,
+) {
+    let Some(mut script) = scene.world.get_component::<ScriptComponent>(entity).cloned() else {
+        return;
+    };
+    let mut changed = false;
+
+    egui::CollapsingHeader::new(RichText::new("Script (ForgeScript .rf)").strong())
+        .default_open(true)
+        .show(ui, |ui| {
+            changed |= ui.checkbox(&mut script.enabled, "Enabled").changed();
+
+            let available = project.list_script_files();
+            egui::ComboBox::from_id_salt("inspector_script_picker")
+                .selected_text(&script.script_path)
+                .width(205.0)
+                .show_ui(ui, |ui| {
+                    for rel in &available {
+                        if ui.selectable_label(script.script_path == *rel, rel).clicked() {
+                            script.script_path = rel.clone();
+                            changed = true;
+                        }
+                    }
+                });
+
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Edit Script").color(theme::TEXT_ON_ACCENT))
+                            .fill(theme::ACCENT_BLUE),
+                    )
+                    .clicked()
+                {
+                    ui_state.push_action(EditorAction::OpenScriptInEditor(
+                        script.script_path.clone(),
+                    ));
+                }
+                if ui
+                    .small_button(RichText::new("Remove").color(theme::ACCENT_RED))
+                    .clicked()
+                {
+                    ui_state.push_action(EditorAction::RemoveComponent {
+                        entity,
+                        kind: "script",
+                    });
+                }
+            });
+
+            // Parse script file to expose Unity/Godot-style `export var` inspector fields!
+            match project.load_script(&script.script_path) {
+                Ok(source) => match parse_script(&source) {
+                    Ok(program) => {
+                        if !program.exports.is_empty() {
+                            ui.separator();
+                            ui.label(
+                                RichText::new("Exported Variables (`export var`)")
+                                    .color(theme::TEXT_MUTED)
+                                    .small()
+                                    .strong(),
+                            );
+                            for decl in &program.exports {
+                                if let ScriptValue::Number(default_num) = decl.default_value {
+                                    let mut val = script
+                                        .float_overrides
+                                        .get(&decl.name)
+                                        .copied()
+                                        .unwrap_or(default_num as f32);
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(&decl.name).monospace().small());
+                                        if ui
+                                            .add(egui::DragValue::new(&mut val).speed(0.1))
+                                            .changed()
+                                        {
+                                            script
+                                                .float_overrides
+                                                .insert(decl.name.clone(), val);
+                                            changed = true;
+                                        }
+                                        if script.float_overrides.contains_key(&decl.name)
+                                            && ui.small_button("Reset").clicked()
+                                        {
+                                            script.float_overrides.remove(&decl.name);
+                                            changed = true;
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        ui.colored_label(theme::ACCENT_RED, format!("{err}"));
+                    }
+                },
+                Err(_) => {
+                    ui.colored_label(
+                        theme::ACCENT_AMBER,
+                        "Script file not found yet — open Script tab to create it.",
+                    );
+                }
+            }
+        });
+
+    if changed {
+        scene.world.insert_component(entity, script);
     }
 }
