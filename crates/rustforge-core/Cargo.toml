@@ -1,0 +1,18 @@
+[package]
+name = "rustforge-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Core configuration, structured logging, error types, and shared foundations for RustForge Engine."
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

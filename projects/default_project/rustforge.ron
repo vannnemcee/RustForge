@@ -1,0 +1,25 @@
+(
+    format_version: 1,
+    name: "Default Project",
+    version: "0.1.0",
+    author: "RustForge Developer",
+    settings: (
+        window_title: "Default Project",
+        window_width: 1280,
+        window_height: 720,
+        default_workspace: Mode3D,
+        startup_scene: "scenes/main.ron",
+        vsync: true,
+        master_volume: 0.8,
+    ),
+    build: (
+        executable_name: "default_project",
+        output_dir: "builds",
+        target_platform: WindowsX64,
+        release_mode: true,
+        include_default_assets: true,
+    ),
+    scenes: [
+        "scenes/main.ron",
+    ],
+)

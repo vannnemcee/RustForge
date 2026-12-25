@@ -1,0 +1,15 @@
+[package]
+name = "rustforge-animation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "2D sprite frame animation and 3D skeletal animation playback for RustForge Engine."
+
+[dependencies]
+rustforge-core.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

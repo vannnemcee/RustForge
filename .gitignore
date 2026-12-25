@@ -1,0 +1,26 @@
+# Build outputs
+/target
+**/*.rs.bk
+*.pdb
+
+# IDE / Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Runtime logs & local user configs
+*.log
+.env
+.env.local
+
+# Exported game builds
+/dist/
+/builds/
+projects/*/builds/

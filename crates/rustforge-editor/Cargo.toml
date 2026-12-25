@@ -1,0 +1,36 @@
+[package]
+name = "rustforge-editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Native desktop visual editor and main application entry point for RustForge Engine."
+
+[[bin]]
+name = "rustforge"
+path = "src/main.rs"
+
+[dependencies]
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
+rustforge-animation.workspace = true
+rustforge-assets.workspace = true
+rustforge-audio.workspace = true
+rustforge-core.workspace = true
+rustforge-input.workspace = true
+rustforge-physics-2d.workspace = true
+rustforge-physics-3d.workspace = true
+rustforge-project.workspace = true
+rustforge-renderer.workspace = true
+rustforge-renderer-2d.workspace = true
+rustforge-renderer-3d.workspace = true
+rustforge-runtime.workspace = true
+rustforge-scene.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

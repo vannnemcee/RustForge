@@ -1,0 +1,17 @@
+[package]
+name = "rustforge-renderer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Shared GPU device, surface, and rendering context abstractions for RustForge Engine."
+
+[dependencies]
+pollster.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

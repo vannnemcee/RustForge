@@ -1,0 +1,19 @@
+[package]
+name = "rustforge-renderer-3d"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "3D mesh, PBR material, lighting, shadow, and skybox rendering pipeline for RustForge Engine."
+
+[dependencies]
+bytemuck.workspace = true
+rustforge-assets.workspace = true
+rustforge-core.workspace = true
+rustforge-renderer.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

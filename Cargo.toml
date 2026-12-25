@@ -1,0 +1,98 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/rustforge-core",
+    "crates/rustforge-renderer",
+    "crates/rustforge-renderer-2d",
+    "crates/rustforge-renderer-3d",
+    "crates/rustforge-physics-2d",
+    "crates/rustforge-physics-3d",
+    "crates/rustforge-scene",
+    "crates/rustforge-assets",
+    "crates/rustforge-animation",
+    "crates/rustforge-audio",
+    "crates/rustforge-input",
+    "crates/rustforge-editor",
+    "crates/rustforge-runtime",
+    "crates/rustforge-project",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["RustForge Contributors"]
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Keep development builds compact and responsive: retain line tables for
+# RustForge crates while stripping bulky DWARF debug info from third-party
+# crates (`wgpu`, `naga`, `winit`, etc.) and applying light optimization.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
+
+[workspace.dependencies]
+# Active internal workspace dependencies (All 14 crates — Milestones 1–14)
+rustforge-animation = { path = "crates/rustforge-animation" }
+rustforge-assets = { path = "crates/rustforge-assets" }
+rustforge-audio = { path = "crates/rustforge-audio" }
+rustforge-core = { path = "crates/rustforge-core" }
+rustforge-input = { path = "crates/rustforge-input" }
+rustforge-physics-2d = { path = "crates/rustforge-physics-2d" }
+rustforge-physics-3d = { path = "crates/rustforge-physics-3d" }
+rustforge-project = { path = "crates/rustforge-project" }
+rustforge-renderer = { path = "crates/rustforge-renderer" }
+rustforge-renderer-2d = { path = "crates/rustforge-renderer-2d" }
+rustforge-renderer-3d = { path = "crates/rustforge-renderer-3d" }
+rustforge-runtime = { path = "crates/rustforge-runtime" }
+rustforge-scene = { path = "crates/rustforge-scene" }
+
+# Active external dependencies
+# Milestone 1: Foundation & Structured Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "registry", "std", "smallvec"] }
+thiserror = "2"
+
+# Milestone 2: Windowing & GPU Rendering
+winit = "0.30"
+wgpu = "24"
+pollster = "0.4"
+
+# Milestone 3: Core Mathematics
+glam = { version = "0.29", features = ["serde"] }
+
+# Milestone 4: 2D Rendering & Texture Decoding
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+# Milestone 6: Scene & Configuration Serialization
+serde = { version = "1", features = ["derive"] }
+ron = "0.10"
+serde_json = "1"
+
+# Milestone 7: 2D Physics Engine
+rapier2d = "0.22"
+
+# Milestone 8: 3D Physics & glTF/GLB Importing
+rapier3d = "0.22"
+gltf = { version = "1", default-features = false, features = ["import", "utils", "names"] }
+
+# Milestone 9: Native Visual Editor UI
+egui = "0.31"
+egui-wgpu = "0.31"
+egui-winit = "0.31"
+
+# Milestone 12: Audio Engine
+kira = { version = "0.10", default-features = false, features = ["cpal", "wav", "ogg", "mp3", "flac"] }
+
+# See docs/DECISIONS.md for full dependency rationale.

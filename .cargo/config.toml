@@ -1,0 +1,8 @@
+# Workspace Cargo configuration for RustForge Engine.
+#
+# On Windows GNU targets, Rust's self-contained linker avoids GCC path-quoting
+# issues when external MinGW-w64 (e.g. WinLibs via winget) is installed under a
+# user directory containing spaces, while still allowing `dlltool.exe`/`as.exe`
+# on PATH to handle `raw-dylib` imports.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]

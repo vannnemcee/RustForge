@@ -1,0 +1,19 @@
+[package]
+name = "rustforge-project"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Project configuration, scene registry, and standalone game build/export pipeline."
+
+[dependencies]
+ron.workspace = true
+rustforge-core.workspace = true
+rustforge-scene.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

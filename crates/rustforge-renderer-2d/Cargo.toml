@@ -1,0 +1,22 @@
+[package]
+name = "rustforge-renderer-2d"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "2D sprite, tilemap, lighting, and particle rendering pipeline for RustForge Engine."
+
+[dependencies]
+bytemuck.workspace = true
+ron.workspace = true
+rustforge-assets.workspace = true
+rustforge-core.workspace = true
+rustforge-renderer.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

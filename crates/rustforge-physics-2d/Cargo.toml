@@ -1,0 +1,17 @@
+[package]
+name = "rustforge-physics-2d"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "2D rigid body physics, colliders, collision events, and raycasting powered by Rapier2D."
+
+[dependencies]
+rapier2d.workspace = true
+rustforge-core.workspace = true
+rustforge-scene.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

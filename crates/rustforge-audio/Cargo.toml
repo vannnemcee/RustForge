@@ -1,0 +1,17 @@
+[package]
+name = "rustforge-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Audio playback, sound management, and mixing subsystem for RustForge Engine."
+
+[dependencies]
+kira.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
